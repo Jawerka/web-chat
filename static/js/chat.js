@@ -1,42 +1,19 @@
 /**
  * web-chat UI — REST + WebSocket
  */
-/* global formatMarkdown, escapeHtml, escapeAttr, formatApiErrorDetail */
+/* global formatMarkdown, escapeHtml, escapeAttr, formatApiErrorDetail, WebChatConstants */
 
-/** Порог для кнопки «вниз» и ручного «прилипания». */
-const SCROLL_STICKY_PX = 72;
-/** Автоскролл при стриминге только если пользователь почти у низа. */
-const SCROLL_FOLLOW_PX = 28;
-
-/** Задержка перед оверлеем при смене беседы (быстрые переключения без мигания). */
-const CONV_SWITCH_OVERLAY_DELAY_MS = 140;
-
-/** Состояния UI чата (доминирующее для индикаторов). */
-const CHAT_UI_STATE = {
-  CONNECTING: 'connecting',
-  READY: 'ready',
-  STREAMING: 'streaming',
-  TOOL_RUNNING: 'tool_running',
-  RECONNECTING: 'reconnecting',
-  OFFLINE: 'offline',
-  ERROR: 'error',
-};
-
-const TOOL_ACTIVITY_STAGES = new Set([
-  'sd_render',
-  'sd_upscale',
-  'doc_read',
-  'gallery',
-  'llm_tools',
-  'save_media',
-]);
-
-const MESSAGE_SKELETON_ROWS = 4;
-
-/** sessionStorage: selected | full | semantic (Ф1/Ф2) */
-const MACRO_CONTEXT_MODE_KEY = 'webchat_macro_context_mode';
-const MACRO_CONTEXT_FULL_LEGACY = 'webchat_macro_context_full';
-const DOCUMENT_RAG_KEY = 'webchat_document_rag_enabled';
+const {
+  SCROLL_STICKY_PX,
+  SCROLL_FOLLOW_PX,
+  CONV_SWITCH_OVERLAY_DELAY_MS,
+  CHAT_UI_STATE,
+  TOOL_ACTIVITY_STAGES,
+  MESSAGE_SKELETON_ROWS,
+  MACRO_CONTEXT_MODE_KEY,
+  MACRO_CONTEXT_FULL_LEGACY,
+  DOCUMENT_RAG_KEY,
+} = window.WebChatConstants;
 
 class ChatApp {
   constructor() {
@@ -1608,63 +1585,7 @@ class ChatApp {
   }
 
   async sendMessage() {
-    const rawText = this.$.userInput?.value?.trim() ?? '';
-    const blocked = WebChatComposer.sendBlockedReason(this, rawText);
-    if (blocked) {
-      if (blocked !== null) this.showError(blocked, 3500);
-      return;
-    }
-
-    if (!(await WebChatPreloadModels.ensureBeforeSend(this))) {
-      return;
-    }
-
-    if (!(await this._ensureSocketReady(25000))) {
-      this.showError('Не удалось подключиться к серверу. Проверьте сеть или нажмите «Повторить».', 5000, { showRetry: true });
-      return;
-    }
-
-    this._generationHadImages = false;
-    if (this.editingMessageId) {
-      await this._submitEdit(rawText);
-      return;
-    }
-
-    const payloadText = typeof WebChatImg2imgPreset !== 'undefined'
-      ? WebChatImg2imgPreset.getPayloadText(this, rawText)
-      : rawText;
-    if (typeof WebChatImg2imgPreset !== 'undefined') {
-      WebChatImg2imgPreset.logDiagnostics?.(this, 'send_message', {
-        rawLen: rawText.length,
-        payloadLen: payloadText.length,
-        willSendDisplayText: rawText !== payloadText,
-      });
-      if (
-        WebChatImg2imgPreset.isPanelEnabled?.(this)
-        && payloadText === rawText
-        && WebChatImg2imgPreset.collectDiagnostics?.(this)?.hintFromFieldsOnly
-      ) {
-        this.log?.warn(
-          'img2img-preset',
-          'поля заполнены, но префикс не добавлен — см. диагностику выше',
-        );
-      }
-    }
-    const ids = this.pendingAttachments.map((a) => a.id);
-    const pendingImages = this.pendingAttachments
-      .map((a) => mediaFullUrl(a.preview_url))
-      .filter(Boolean);
-    this.addUserBubble(rawText, null, pendingImages);
-    WebChatComposer.resetUi(this);
-    WebChatComposer.clearDraft(this, this.currentConvId);
-    this.startStreaming();
-
-    try {
-      this.socket.sendUserMessage(payloadText, ids, this.getWsIntegrationPayload(), rawText);
-    } catch (err) {
-      this.showError(err.message);
-      this.endStreaming();
-    }
+    return WebChatSend.sendMessage(this);
   }
 
   async _submitEdit(text) {
@@ -1783,90 +1704,19 @@ class ChatApp {
   }
 
   startStreaming() {
-    this.streaming = true;
-    this._generationNotifyPending = true;
-    void window.TaskNotifications?.unlockAudio?.();
-    this._setUiActivityStage('llm_thinking');
-    this.streamText = '';
-    this.streamReasoningText = '';
-    WebChatComposer.syncSendState(this);
-
-    const el = document.createElement('div');
-    el.className = 'chat-message assistant streaming waiting';
-    el.innerHTML = `
-      <div class="message-bubble"></div>
-      <div class="message-images"></div>
-      ${WebChatMessages.MESSAGE_STATUS_HTML}
-    `;
-    const content = document.createElement('div');
-    content.className = 'message-content';
-    content.appendChild(el);
-    const row = document.createElement('div');
-    row.className = 'message-row assistant';
-    row.dataset.temp = 'true';
-    row.appendChild(content);
-    this.$.chatMessages.appendChild(row);
-    this.streamRow = row;
-    this.streamEl = el;
-    this.streamImagesEl = el.querySelector('.message-images');
-    this.showProgress(null, { stage: 'llm_thinking' });
-    this.scrollToBottom(true);
+    WebChatStreaming.startStreaming(this);
   }
 
-  _renderStreamTextToBubble(text, { finalize = false } = {}) {
-    if (!this.streamEl) return;
-    const body = text ?? this.streamText ?? '';
-    this.streamText = body;
-    if (this.streamEl.dataset) {
-      this.streamEl.dataset.rawContent = body;
-    }
-    const bubble = this.streamEl.querySelector('.message-bubble');
-    const displayText = WebChatMessages.assistantDisplayText(body);
-    const useMarkdown = finalize || !this.streaming;
-    if (displayText && bubble) {
-      if (useMarkdown) {
-        bubble.innerHTML = formatMarkdown(displayText);
-        bubble.querySelectorAll('img').forEach((img) => {
-          const src = img.getAttribute('src');
-          if (src) {
-            img.dataset.url = mediaFullUrl(src);
-            img.src = mediaPreviewUrl(src);
-          }
-        });
-      } else {
-        bubble.textContent = displayText;
-      }
-    } else if (bubble) {
-      bubble.innerHTML = '';
-    }
-    this._syncAssistantLayoutClasses(this.streamEl);
+  _renderStreamTextToBubble(text, opts) {
+    WebChatStreaming.renderStreamTextToBubble(this, text, opts);
   }
 
   onTextDelta(chunk) {
-    if (!this._ensureStreamTarget()) return;
-    this._setUiActivityStage('llm_typing');
-    // Не прячем status при каждом text_delta: иначе он мигает из-за чередования
-    // с progress/generation_update событиями и "дёргает" высоту пузыря.
-    this.showProgress(null, { stage: 'llm_typing' });
-    this.streamEl.classList.remove('waiting');
-    this._renderStreamTextToBubble((this.streamText || '') + chunk);
-    this._scheduleScrollToBottom();
+    WebChatStreaming.onTextDelta(this, chunk);
   }
 
   onReasoningDelta(chunk) {
-    if (!chunk || !this._ensureStreamTarget()) return;
-    // Если уже началась печать видимого текста, не откатываем UI-стадию обратно
-    // в "Размышляю…": reasoning может приходить вперемешку с text_delta.
-    const hasVisibleText = Boolean(WebChatMessages.assistantDisplayText(this.streamText || ''));
-    if (!hasVisibleText) {
-      this._setUiActivityStage('llm_thinking');
-    }
-    this.streamReasoningText = (this.streamReasoningText || '') + chunk;
-    this._renderStreamReasoning(this.streamReasoningText);
-    if (this.streamEl && this.streamReasoningText.trim()) {
-      this.streamEl.classList.remove('waiting');
-    }
-    this._scheduleScrollToBottom();
+    WebChatStreaming.onReasoningDelta(this, chunk);
   }
 
   _ensureStreamReasoningShell() {

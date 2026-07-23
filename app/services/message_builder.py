@@ -128,25 +128,16 @@ def _init_image_url_for_hint(url: str) -> str | None:
     return raw
 
 
-def _public_url_from_image_part(part: dict[str, Any]) -> str | None:
+def public_url_from_image_part(part: dict[str, Any]) -> str | None:
     """Публичный URL картинки из part сообщения (не /llm)."""
-    raw_asset = part.get("asset_id")
-    if raw_asset:
-        try:
-            return asset_media_url(uuid.UUID(str(raw_asset)), absolute=True, for_llm=True)
-        except ValueError:
-            pass
-    url = (part.get("image_url") or {}).get("url") or ""
-    if not url:
-        return None
-    asset_id = parse_asset_id_from_url(url)
-    if asset_id is not None:
-        return asset_llm_media_url(asset_id, absolute=True)
-    if url.startswith("/media/"):
-        return rewrite_image_url_for_llm(url)
-    if url.startswith("http://") or url.startswith("https://"):
-        return rewrite_image_url_for_llm(url)
-    return url
+    from app.services.url_utils import public_url_from_image_part as _resolve
+
+    return _resolve(part)
+
+
+def _public_url_from_image_part(part: dict[str, Any]) -> str | None:
+    """Обратная совместимость."""
+    return public_url_from_image_part(part)
 
 
 _IMG2IMG_HINT_MARK = "[Для img2img"

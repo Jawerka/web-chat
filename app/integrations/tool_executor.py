@@ -12,36 +12,36 @@ import logging
 import re
 import time
 import uuid
-
-import requests
 from collections.abc import AsyncIterator, Awaitable, Callable
 from concurrent.futures import Future
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
 
+import requests
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
-from app.diag_logging import log_event
+from app.db import session as db_session
 from app.db.models import Attachment, MediaAsset
 from app.db.repositories import AttachmentRepository, MessageRepository
-from app.db import session as db_session
-from app.services.message_builder import _public_url_from_image_part
+from app.diag_logging import log_event
 from app.integrations.media_utils import (
     parse_asset_id_from_url,
     parse_upload_from_url,
     resolve_trusted_generated_source,
     resolve_upload_file,
 )
-from app.integrations.sd_progress import fetch_sd_progress
-from app.integrations.tool_definitions import tool_timeout_seconds
-from app.integrations.sd_tools import generate_image, get_gallery, img2img, upscale_images
-from app.services.attachment_service import AttachmentService
-from app.services.job_queue import JobCancelled, ShutdownInProgress, heavy_job_queue
 from app.integrations.runtime_config import resolve_sd_webui_url
 from app.integrations.sd_http import SdUnavailableError, sd_interrupt
+from app.integrations.sd_progress import fetch_sd_progress
+from app.integrations.sd_tools import img2img
+from app.integrations.tool_definitions import tool_timeout_seconds
+from app.integrations.tool_schemas import validate_tool_arguments
+from app.services.attachment_service import AttachmentService
+from app.services.job_queue import JobCancelled, ShutdownInProgress, heavy_job_queue
 from app.services.media_service import MediaService
+from app.services.url_utils import public_url_from_image_part
 from app.services.user_progress import (
     STAGE_SAVE_MEDIA,
     build_progress,
@@ -97,6 +97,9 @@ class ToolExecutor:
         self._emit_image = emit_image
         # Закреплённый init из user-сообщения на весь ход (несколько img2img подряд).
         self._pinned_user_init: tuple[bytes, str] | None = None
+        from app.integrations.tools.handlers import build_tool_registry
+
+        self._registry = build_tool_registry()
 
     async def _with_tool_timeout(self, tool_name: str, coro: Awaitable[Any]) -> Any:
         """Ограничить время выполнения инструмента (P4.1)."""
@@ -136,45 +139,14 @@ class ToolExecutor:
             tool=name,
             arg_keys=list(arguments.keys()),
         )
-        if name == "generate_image":
-            return await self._run_sd_image_tool(generate_image, arguments, name)
-        if name == "img2img":
-            return await self._img2img(arguments)
-        if name == "upscale_images":
-            return await self._run_sd_image_tool(upscale_images, arguments, name)
-        if name == "get_gallery":
-            await self._emit_tool_progress(name)
-            try:
-                text = await self._with_tool_timeout(
-                    name,
-                    heavy_job_queue.run_sync(
-                        get_gallery,
-                        limit=int(arguments.get("limit") or 20),
-                        cancel_event=self._cancel_event,
-                        operation="get_gallery",
-                    ),
-                )
-            except TimeoutError:
-                return self._tool_timeout_result(name)
-            except ShutdownInProgress:
-                return ToolResult(
-                    content="Сервер завершает работу — запрос прерван.",
-                    image_urls=[],
-                )
-            except JobCancelled:
-                return ToolResult(content="Генерация отменена", image_urls=[])
-            return ToolResult(content=text, image_urls=[])
-        if name == "extract_text":
-            await self._emit_tool_progress(name)
-            try:
-                text = await self._with_tool_timeout(
-                    name,
-                    self._extract_text(arguments),
-                )
-            except TimeoutError:
-                return self._tool_timeout_result(name)
-            return ToolResult(content=text, image_urls=[])
-        raise ValueError(f"Неизвестный инструмент: {name}")
+        try:
+            validated = validate_tool_arguments(name, arguments)
+        except ValueError as exc:
+            return ToolResult(content=str(exc), image_urls=[])
+        try:
+            return await self._registry.execute(name, self, validated)
+        except ValueError as exc:
+            return ToolResult(content=str(exc), image_urls=[])
 
     async def _emit_tool_progress(self, tool_name: str) -> None:
         if self._emit_progress is None:
@@ -303,7 +275,7 @@ class ToolExecutor:
                 for part in msg.content_json["parts"]:
                     if part.get("type") != "image_url":
                         continue
-                    url = _public_url_from_image_part(part)
+                    url = public_url_from_image_part(part)
                     raw_asset = part.get("asset_id")
                     try:
                         if raw_asset:
