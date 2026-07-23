@@ -32,8 +32,7 @@ from app.integrations.media_utils import (
     generated_media_url,
     generated_thumb_url,
     is_image_mime,
-    resolve_generated_file,
-    safe_filename,
+    safe_generated_filename,
 )
 
 logger = logging.getLogger(__name__)
@@ -597,11 +596,13 @@ async def purge_all_gallery(
 
 def delete_gallery_disk_file(filename: str) -> None:
     """Удалить файл из data/generated/ и миниатюру."""
-    safe = safe_filename(filename)
+    safe = safe_generated_filename(filename)
     if not safe:
         raise ValueError("Недопустимое имя файла")
-    path = resolve_generated_file(safe, thumbs=False)
-    path.unlink(missing_ok=True)
+    path = GENERATED_ROOT / safe
+    if not path.is_file():
+        raise FileNotFoundError(safe)
+    path.unlink()
     stem = Path(safe).stem
     for ext in (".webp", ".jpg"):
         (GENERATED_THUMB_ROOT / f"{stem}{ext}").unlink(missing_ok=True)

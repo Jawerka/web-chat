@@ -354,7 +354,7 @@ class GalleryApp {
     card.dataset.id = item.id;
     card.innerHTML = `
       <div class="gallery-card-media">
-        <img src="${escapeAttr(mediaPreviewUrl(item.thumb_url))}" alt="${escapeAttr(item.filename)}" loading="lazy" decoding="async">
+        <img src="${escapeAttr(mediaPreviewUrl(item.thumb_url))}" alt="${escapeAttr(item.filename)}" loading="lazy" decoding="async" onerror="this.onerror=null;this.src='${escapeAttr(resolveMediaUrl(item.url) || item.url)}'">
         <button type="button" class="gallery-card-action gallery-card-attach gallery-card-attach-tl" data-id="${escapeAttr(item.id)}" title="Новый чат с этим изображением" aria-label="Прикрепить в новый чат">${ICON_ATTACH}</button>
         <div class="gallery-card-actions">
           <button type="button" class="gallery-card-action gallery-card-favorite${item.is_favorite ? ' is-favorite' : ''}" data-id="${escapeAttr(item.id)}" title="${item.is_favorite ? 'Убрать из избранного' : 'В избранное'}" aria-label="Избранное">${ICON_STAR}</button>
@@ -553,7 +553,7 @@ class GalleryApp {
       btn.textContent = 'Проверка…';
     }
     try {
-      const previewRes = await fetch('/api/gallery/cleanup-orphans?dry_run=true');
+      const previewRes = await fetch('/api/gallery/cleanup-orphans?dry_run=true', { method: 'POST' });
       if (!previewRes.ok) {
         const body = await previewRes.json().catch(() => ({}));
         throw new Error(body.detail || previewRes.statusText);

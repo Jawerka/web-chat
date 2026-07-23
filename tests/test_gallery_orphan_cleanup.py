@@ -73,6 +73,38 @@ async def test_orphan_cleanup_deletes_old_unclaimed(
 
 
 @pytest.mark.asyncio
+async def test_orphan_cleanup_deletes_sd_name_with_spaces(
+    client: AsyncClient,
+    isolated_generated: Path,
+) -> None:
+    """SD-имена с пробелами: safe_filename ломал delete — файл оставался сиротой."""
+    import os
+
+    name = "06-24 13-05 7844f - 3191087996.png"
+    old = isolated_generated / name
+    old.write_bytes(b"\x89PNG\r\n\x1a\n")
+    thumb = isolated_generated / "thumbs" / "06-24 13-05 7844f - 3191087996.webp"
+    thumb.write_bytes(b"RIFF....WEBP")
+    old_time = time.time() - 48 * 3600
+    os.utime(old, (old_time, old_time))
+    os.utime(thumb, (old_time, old_time))
+
+    from app.db import session as db_session
+
+    async with db_session.async_session_factory() as session:
+        stats = await cleanup_orphan_generated_on_disk(
+            session,
+            dry_run=False,
+            min_age_hours=1,
+        )
+        await session.commit()
+    assert stats["deleted"] == 1
+    assert name in stats["candidates"]
+    assert not old.exists()
+    assert not thumb.exists()
+
+
+@pytest.mark.asyncio
 async def test_orphan_cleanup_api(client: AsyncClient, isolated_generated: Path) -> None:
     old = isolated_generated / "api_orphan.png"
     old.write_bytes(b"x")
