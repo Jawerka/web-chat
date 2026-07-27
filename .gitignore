@@ -59,3 +59,5 @@ data/backups/site/*
 # OS
 .DS_Store
 Thumbs.db
+.cursor/
+AUDIT-NEW.md
