@@ -11,6 +11,7 @@ from PIL import Image
 
 from app.config import settings
 from app.integrations.media_utils import (
+    _image_longest_side,
     asset_llm_media_url,
     compress_image_for_llm,
     prepare_image_for_llm_vision,
@@ -24,6 +25,14 @@ def _rgb_png_bytes(width: int, height: int) -> bytes:
     img = Image.frombytes("RGB", (width, height), os.urandom(width * height * 3))
     buf = io.BytesIO()
     img.save(buf, format="PNG", compress_level=0)
+    return buf.getvalue()
+
+
+def _solid_jpeg_bytes(width: int, height: int, *, quality: int = 85) -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGB", (width, height), color=(40, 80, 120)).save(
+        buf, format="JPEG", quality=quality
+    )
     return buf.getvalue()
 
 
@@ -44,6 +53,36 @@ def test_compress_keeps_small_image() -> None:
     out, mime = compress_image_for_llm(png, "image/png")
     assert out == png
     assert mime == "image/png"
+
+
+def test_prepare_downscales_large_side_under_byte_limit() -> None:
+    """JPEG с стороной > max_side, но меньше byte-limit → даунскейл."""
+    max_side = settings.llm_vision_max_side_px
+    raw = _solid_jpeg_bytes(2200, 1800, quality=70)
+    assert len(raw) < settings.llm_vision_max_bytes
+    assert _image_longest_side(raw) > max_side
+
+    out, mime = prepare_image_for_llm_vision(raw, "image/jpeg")
+    assert mime == "image/jpeg"
+    assert out[:2] == b"\xff\xd8"
+    assert _image_longest_side(out) <= max_side
+    assert len(out) <= settings.llm_vision_max_bytes
+
+
+def test_prepare_keeps_image_within_side_limit() -> None:
+    """Картинка ≤ max_side и ≤ byte-limit — без перекодирования."""
+    small = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+    )
+    out, mime = prepare_image_for_llm_vision(small, "image/png")
+    assert out == small
+    assert mime == "image/png"
+
+    jpeg = _solid_jpeg_bytes(800, 600, quality=90)
+    assert _image_longest_side(jpeg) <= settings.llm_vision_max_side_px
+    out_jpeg, mime_jpeg = prepare_image_for_llm_vision(jpeg, "image/jpeg")
+    assert out_jpeg == jpeg
+    assert mime_jpeg == "image/jpeg"
 
 
 def test_prepare_converts_webp_to_jpeg() -> None:
@@ -95,6 +134,7 @@ async def test_serve_asset_llm_endpoint(client) -> None:
     resp = await client.get(f"/media/asset/{asset_id}/llm")
     assert resp.status_code == 200
     assert len(resp.content) <= settings.llm_vision_max_bytes
+    assert _image_longest_side(resp.content) <= settings.llm_vision_max_side_px
 
     async with db_session.async_session_factory() as session:
         from app.db.repositories import MediaAssetRepository
@@ -103,6 +143,7 @@ async def test_serve_asset_llm_endpoint(client) -> None:
         assert reloaded is not None
         assert reloaded.llm_data is not None
         assert len(reloaded.llm_data) <= settings.llm_vision_max_bytes
+        assert _image_longest_side(reloaded.llm_data) <= settings.llm_vision_max_side_px
 
     resp2 = await client.get(f"/media/asset/{asset_id}/llm")
     assert resp2.status_code == 200

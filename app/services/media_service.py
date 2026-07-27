@@ -360,6 +360,9 @@ class MediaService:
                     cached_data,
                     cached_mime or asset.mime_type,
                 )
+                out_data, _out_mime = prepared
+                if out_data != cached_data:
+                    await self._repo.set_llm_data(asset_id, out_data)
                 return prepared
             except Exception as exc:
                 logger.warning(

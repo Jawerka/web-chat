@@ -119,7 +119,7 @@ class Settings(BaseSettings):
     # Vision: llama-server скачивает image_url по HTTP (лимит ~10 MB на стороне LLM)
     llm_vision_max_bytes: int = 6 * 1024 * 1024
     llm_vision_jpeg_quality: int = 88
-    llm_vision_max_side_px: int = 4096
+    llm_vision_max_side_px: int = 1600
 
     # Превью в UI: WebP в БД и на диске (legacy generated/thumbs)
     media_thumb_max_px: int = 512

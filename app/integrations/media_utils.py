@@ -345,6 +345,16 @@ def _pil_image_ok(data: bytes) -> bool:
         return False
 
 
+def _image_longest_side(data: bytes) -> int:
+    """Longest side in px; 0 if unreadable."""
+    try:
+        with Image.open(io.BytesIO(data)) as img:
+            w, h = img.size
+            return max(w, h)
+    except Exception:
+        return 0
+
+
 def prepare_image_for_llm_vision(
     data: bytes,
     mime_type: str = "image/png",
@@ -353,22 +363,26 @@ def prepare_image_for_llm_vision(
     Подготовить тело для GET /media/asset/{id}/llm.
 
     llama-server (mtmd) принимает JPEG/PNG; WebP и битые байты → JPEG.
+    Longest side ≤ llm_vision_max_side_px.
     """
     limit = settings.llm_vision_max_bytes
+    max_side = settings.llm_vision_max_side_px
     sniffed = sniff_image_mime(data)
     effective = sniffed if sniffed.startswith("image/") else (mime_type or "image/png")
+    longest = _image_longest_side(data)
 
     if (
         effective in _LLAMA_VISION_MIMES
         and _pil_image_ok(data)
         and len(data) <= limit
+        and 0 < longest <= max_side
     ):
         return data, effective
 
-    if effective not in _LLAMA_VISION_MIMES or not _pil_image_ok(data):
+    if effective not in _LLAMA_VISION_MIMES or not _pil_image_ok(data) or longest > max_side:
         jpeg = _encode_jpeg_for_llm(
             data,
-            max_side=settings.llm_vision_max_side_px,
+            max_side=max_side,
             quality=settings.llm_vision_jpeg_quality,
         )
         if len(jpeg) <= limit:
@@ -389,15 +403,22 @@ def compress_image_for_llm(
     """
     Уменьшить изображение для скачивания llama-server по HTTP.
 
-    Если уже ≤ max_bytes — вернуть как есть. Иначе JPEG с понижением quality и стороны.
+    Если уже ≤ max_bytes и сторона ≤ max_side — вернуть как есть.
+    Иначе JPEG с понижением quality и стороны.
     """
     limit = max_bytes if max_bytes is not None else settings.llm_vision_max_bytes
+    max_side = max_side_px if max_side_px is not None else settings.llm_vision_max_side_px
     sniffed = sniff_image_mime(data)
-    if len(data) <= limit and sniffed in _LLAMA_VISION_MIMES and _pil_image_ok(data):
+    longest = _image_longest_side(data)
+    if (
+        len(data) <= limit
+        and sniffed in _LLAMA_VISION_MIMES
+        and _pil_image_ok(data)
+        and 0 < longest <= max_side
+    ):
         return data, sniffed if sniffed.startswith("image/") else mime_type
 
     quality = jpeg_quality if jpeg_quality is not None else settings.llm_vision_jpeg_quality
-    max_side = max_side_px if max_side_px is not None else settings.llm_vision_max_side_px
     initial_quality = quality
     best = _encode_jpeg_for_llm(data, max_side=max_side, quality=quality)
 
