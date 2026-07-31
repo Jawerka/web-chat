@@ -1,8 +1,9 @@
 /**
  * Character Aliases (@alias): autocomplete in positive prompts + list reload hook.
  * Loads aliases.json via A1111 file= route (same pattern as tag-autocomplete).
+ * Honors WebUI sleep daemon on :7860 (/daemon/status|wake|wait) for 503 sleeping.
  */
-/* global gradioApp, onUiUpdate, updateInput */
+/* global gradioApp, onUiLoaded, onUiUpdate, updateInput */
 
 (function () {
   "use strict";
@@ -11,6 +12,7 @@
   const PATH_FILE = "tmp/character_aliases_path.txt";
   const AUTOCOMPLETE_FILE = "tmp/character_aliases_autocomplete.txt";
   const DEBOUNCE_MS = 120;
+  const DEFAULT_RETRY_MS = 15000;
 
   let aliases = [];
   let autocompleteEnabled = true;
@@ -18,6 +20,8 @@
   let autocompleteMatches = [];
   let boundAreas = new WeakSet();
   let debounceTimer = null;
+  let ensurePromise = null;
+  let sleepReloadAttempted = false;
 
   function appRoot() {
     try {
@@ -27,20 +31,153 @@
     }
   }
 
-  async function readWebuiFile(relativePath, asJson) {
-    const url = `file=${relativePath}?${Date.now()}`;
-    const res = await fetch(url);
-    if (res.status !== 200) {
-      return null;
+  function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, Math.max(0, ms || 0)));
+  }
+
+  function retryAfterMs(payload, res) {
+    if (payload && typeof payload.retry_after_ms === "number" && payload.retry_after_ms > 0) {
+      return payload.retry_after_ms;
     }
-    if (asJson) {
-      try {
-        return await res.json();
-      } catch {
-        return null;
+    if (res) {
+      const header = res.headers && res.headers.get("Retry-After");
+      if (header) {
+        const sec = parseFloat(header);
+        if (!Number.isNaN(sec) && sec > 0) {
+          return Math.ceil(sec * 1000);
+        }
       }
     }
-    return (await res.text()).trim();
+    return DEFAULT_RETRY_MS;
+  }
+
+  function isSleepingPayload(payload) {
+    if (!payload || typeof payload !== "object") return false;
+    if (payload.status === "sleeping") return true;
+    return payload.phase === "sleep" || payload.phase === "waking";
+  }
+
+  async function fetchJson(url, options) {
+    const res = await fetch(url, options || { credentials: "same-origin" });
+    let data = null;
+    try {
+      data = await res.json();
+    } catch {
+      data = null;
+    }
+    return { res, data };
+  }
+
+  /**
+   * One-shot wake + wait. Single-flight. No tight retry loop.
+   * @returns {Promise<boolean>}
+   */
+  function ensureWebUI() {
+    if (ensurePromise) return ensurePromise;
+
+    ensurePromise = (async function () {
+      try {
+        let st;
+        try {
+          const statusResult = await fetchJson("/daemon/status");
+          st = statusResult.data || {};
+        } catch {
+          console.warn(LOG, "daemon status fetch failed");
+          return false;
+        }
+
+        if (st.status === "active") {
+          return true;
+        }
+
+        console.log(LOG, "WebUI not active; waking via /daemon/wake");
+        let wake;
+        try {
+          const wakeResult = await fetchJson("/daemon/wake", {
+            method: "POST",
+            credentials: "same-origin",
+          });
+          wake = wakeResult.data || {};
+          if (wake.status === "active") return true;
+          if (!wake.accepted) {
+            const delay = retryAfterMs(wake, wakeResult.res);
+            console.warn(LOG, "daemon wake not accepted; cooldown", delay, "ms");
+            await sleep(delay);
+            return false;
+          }
+        } catch {
+          console.warn(LOG, "daemon wake fetch failed");
+          return false;
+        }
+
+        try {
+          const waitResult = await fetchJson("/daemon/wait?timeout=90");
+          const waited = waitResult.data || {};
+          if (waited.status === "active") {
+            console.log(LOG, "WebUI active after daemon wait");
+            return true;
+          }
+          console.warn(
+            LOG,
+            "daemon wait ended status=" + (waited.status || "?"),
+            "timed_out=" + Boolean(waited.timed_out)
+          );
+          await sleep(retryAfterMs(waited, waitResult.res));
+          return false;
+        } catch {
+          console.warn(LOG, "daemon wait fetch failed");
+          return false;
+        }
+      } finally {
+        ensurePromise = null;
+      }
+    })();
+
+    return ensurePromise;
+  }
+
+  /**
+   * @returns {{ ok: true, body: any } | { ok: false, sleeping: boolean, retryMs?: number, status: number }}
+   */
+  async function readWebuiFile(relativePath, asJson) {
+    const url = `file=${relativePath}?${Date.now()}`;
+    let res;
+    try {
+      res = await fetch(url);
+    } catch {
+      return { ok: false, sleeping: false, status: 0 };
+    }
+
+    if (res.status === 503) {
+      let payload = null;
+      try {
+        payload = await res.json();
+      } catch {
+        payload = null;
+      }
+      if (isSleepingPayload(payload)) {
+        return {
+          ok: false,
+          sleeping: true,
+          retryMs: retryAfterMs(payload, res),
+          status: 503,
+        };
+      }
+      return { ok: false, sleeping: false, status: 503 };
+    }
+
+    if (res.status !== 200) {
+      return { ok: false, sleeping: false, status: res.status };
+    }
+
+    if (asJson) {
+      try {
+        return { ok: true, body: await res.json() };
+      } catch {
+        return { ok: false, sleeping: false, status: 200 };
+      }
+    }
+    return { ok: true, body: (await res.text()).trim() };
   }
 
   function normalizeQuery(q) {
@@ -253,20 +390,88 @@
     getPromptTextareas().forEach(bindTextarea);
   }
 
-  async function reloadAliases() {
-    const enabledFlag = await readWebuiFile(AUTOCOMPLETE_FILE, false);
-    autocompleteEnabled = enabledFlag !== "0";
+  let lastLoadedPath = null;
+  let lastLoadedCount = -1;
 
-    const jsonPath = await readWebuiFile(PATH_FILE, false);
-    if (!jsonPath) {
+  async function reloadAliases(options) {
+    const opts = options || {};
+    const allowWake = opts.allowWake !== false;
+
+    const enabledResult = await readWebuiFile(AUTOCOMPLETE_FILE, false);
+    if (!enabledResult.ok) {
+      if (enabledResult.sleeping && allowWake && !sleepReloadAttempted) {
+        sleepReloadAttempted = true;
+        console.warn(LOG, "file= 503 sleeping; one-shot daemon wake");
+        const ok = await ensureWebUI();
+        if (ok) {
+          return reloadAliases({ allowWake: false });
+        }
+        console.warn(LOG, "WebUI still unavailable after wake; skipping alias reload");
+        return;
+      }
+      if (enabledResult.sleeping) {
+        console.warn(LOG, "file= still sleeping; not retrying in a loop");
+        return;
+      }
       aliases = [];
+      lastLoadedPath = null;
+      lastLoadedCount = -1;
+      console.warn(LOG, "aliases path not published yet");
+      return;
+    }
+    autocompleteEnabled = enabledResult.body !== "0";
+
+    const pathResult = await readWebuiFile(PATH_FILE, false);
+    if (!pathResult.ok) {
+      if (pathResult.sleeping && allowWake && !sleepReloadAttempted) {
+        sleepReloadAttempted = true;
+        console.warn(LOG, "file= 503 sleeping; one-shot daemon wake");
+        const ok = await ensureWebUI();
+        if (ok) {
+          return reloadAliases({ allowWake: false });
+        }
+        console.warn(LOG, "WebUI still unavailable after wake; skipping alias reload");
+        return;
+      }
+      aliases = [];
+      lastLoadedPath = null;
+      lastLoadedCount = -1;
       console.warn(LOG, "aliases path not published yet");
       return;
     }
 
-    const data = await readWebuiFile(jsonPath, true);
-    aliases = Array.isArray(data) ? data : [];
-    console.log(LOG, "loaded", aliases.length, "aliases from", jsonPath);
+    const jsonPath = pathResult.body;
+    if (!jsonPath) {
+      aliases = [];
+      lastLoadedPath = null;
+      lastLoadedCount = -1;
+      console.warn(LOG, "aliases path not published yet");
+      return;
+    }
+
+    const dataResult = await readWebuiFile(jsonPath, true);
+    if (!dataResult.ok) {
+      if (dataResult.sleeping && allowWake && !sleepReloadAttempted) {
+        sleepReloadAttempted = true;
+        console.warn(LOG, "file= 503 sleeping; one-shot daemon wake");
+        const ok = await ensureWebUI();
+        if (ok) {
+          return reloadAliases({ allowWake: false });
+        }
+        console.warn(LOG, "WebUI still unavailable after wake; skipping alias reload");
+        return;
+      }
+      aliases = [];
+      return;
+    }
+
+    sleepReloadAttempted = false;
+    aliases = Array.isArray(dataResult.body) ? dataResult.body : [];
+    if (jsonPath !== lastLoadedPath || aliases.length !== lastLoadedCount) {
+      lastLoadedPath = jsonPath;
+      lastLoadedCount = aliases.length;
+      console.log(LOG, "loaded", aliases.length, "aliases from", jsonPath);
+    }
   }
 
   function init() {
@@ -274,15 +479,18 @@
   }
 
   window.characterAliasesReloadList = function characterAliasesReloadList() {
+    sleepReloadAttempted = false;
     reloadAliases();
     return [];
   };
 
-  if (typeof onUiUpdate === "function") {
-    onUiUpdate(init);
-  } else if (typeof onUiLoaded === "function") {
+  if (typeof onUiLoaded === "function") {
     onUiLoaded(init);
   } else {
     document.addEventListener("DOMContentLoaded", init);
+  }
+
+  if (typeof onUiUpdate === "function") {
+    onUiUpdate(setupAutocomplete);
   }
 })();

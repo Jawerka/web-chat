@@ -15,11 +15,13 @@
 
 ## Требования
 
-- SD WebUI / ReForge на `:7860`
+- Клиентский URL **`http://<host>:7860`** (sleep daemon proxy); WebUI на `127.0.0.1:7861`
 - web-chat с `/api/prompt-macros` (для импорта)
 - SD-хост (например `192.168.88.52`) в trusted internal web-chat (через `SD_WEBUI_URL` в `.env`)
 
 ## Установка
+
+С хоста web-chat: [«Деплой SD-расширений»](../README.md#деплой-sd-расширений-этот-хост). Вручную на SD:
 
 ```bash
 # на хосте SD (.52)
@@ -27,7 +29,7 @@ cd /path/to/stable-diffusion-webui/extensions
 ln -s /path/to/web-chat/extensions/sd-webui-character-aliases sd-webui-character-aliases
 ```
 
-**Apply and restart UI** в SD WebUI.
+**Apply and restart UI** в SD WebUI (JS-only — hard refresh).
 
 ## Настройка
 
@@ -67,10 +69,12 @@ JS читает алиасы через встроенный маршрут A111
 | Import: HTTP 401 | Проверить trusted internal: SD IP в `SD_WEBUI_URL` / `TRUSTED_INTERNAL_IPS` |
 | Import: connection refused | URL web-chat, firewall LAN |
 | Autocomplete пустой | Import или добавить алиас вручную; F12 → `[character-aliases]` |
+| `file=` / reload → 503 `status:"sleeping"` | JS один раз `POST /daemon/wake` + `/daemon/wait`, затем один `reloadAliases()` — без цикла retry |
 | `@alias` не разворачивается при Generate | Settings → Expand @alias enabled; проверить `aliases.json` |
 | `RuntimeError: Cannot add middleware after an application has started` | Известная гонка ReForge с флагом `--api`; UI работает, REST `/sdapi/v1/` может не подняться. Не связано с character-aliases (расширение не регистрирует FastAPI) |
 
 ## ReForge
 
 - `OptionInfo(..., section=...)` — без `.section()` chaining
-- `onUiUpdate` для переподключения autocomplete после Reload UI
+- Aliases JSON грузятся один раз на `onUiLoaded` и по кнопкам Import/Save (`characterAliasesReloadList`)
+- `onUiUpdate` только переподключает autocomplete к prompt textarea (без повторного fetch JSON)

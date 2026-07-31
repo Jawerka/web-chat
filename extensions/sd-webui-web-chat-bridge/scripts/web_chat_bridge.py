@@ -40,7 +40,7 @@ def _default_web_chat_url() -> str:
             return url
     except Exception:
         pass
-    return "http://192.168.88.44:8090"
+    return "http://192.168.88.38:8090"
 
 
 def get_web_chat_url() -> str:
@@ -224,7 +224,7 @@ def _on_ui_settings():
         _default_web_chat_url(),
         "Web-Chat base URL",
         gr.Textbox,
-        {"placeholder": "http://192.168.88.44:8090"},
+        {"placeholder": "http://192.168.88.38:8090"},
         section=section,
     )
     opt.info("Base URL of web-chat server for gallery → img2img imports.")
