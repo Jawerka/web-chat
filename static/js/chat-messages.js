@@ -770,6 +770,9 @@
     attachHistorySubagentBadge(el, contentJson);
     const ragBlock = WebChatMessageBlocks.buildMessageRagSources(ragHits);
     if (ragBlock) el.appendChild(ragBlock);
+    const webHits = contentJson?.web_sources;
+    const webBlock = WebChatMessageBlocks.buildMessageWebSources(webHits);
+    if (webBlock) el.appendChild(webBlock);
     syncAssistantLayoutClasses(app, el);
     return wrapMessage(app, 'assistant', el, messageId);
   }
@@ -779,23 +782,30 @@
 
     const row = findRow(app, assistantMessageId);
     const msgEl = row?.querySelector('.chat-message.assistant');
-    if (!msgEl || msgEl.querySelector('.message-rag-sources')) return;
+    if (!msgEl) return;
 
-    let hits;
+    let target;
     try {
       const messages = await app.api(
         `/api/conversations/${app.currentConvId}/messages?limit=50`,
       );
-      const target = messages.find((m) => m.id === assistantMessageId);
-      hits = target?.content_json?.rag_sources;
+      target = messages.find((m) => m.id === assistantMessageId);
     } catch (err) {
       app.log?.warn('rag', err?.message || 'rag sources load failed');
       return;
     }
-    if (!hits?.length) return;
 
-    const block = WebChatMessageBlocks.buildMessageRagSources(hits);
-    if (block) msgEl.appendChild(block);
+    const hits = target?.content_json?.rag_sources;
+    if (hits?.length && !msgEl.querySelector('.message-rag-sources')) {
+      const block = WebChatMessageBlocks.buildMessageRagSources(hits);
+      if (block) msgEl.appendChild(block);
+    }
+
+    const webHits = target?.content_json?.web_sources;
+    if (webHits?.length && !msgEl.querySelector('.message-web-sources')) {
+      const webBlock = WebChatMessageBlocks.buildMessageWebSources(webHits);
+      if (webBlock) msgEl.appendChild(webBlock);
+    }
   }
 
   function extractMessagePlainText(app, row, role) {

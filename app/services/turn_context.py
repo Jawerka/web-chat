@@ -30,6 +30,7 @@ class TurnContext:
     llm_model: str | None
     llm_messages: list[dict[str, Any]]
     rag_sources: list[dict[str, Any]] | None = None
+    web_sources: list[dict[str, Any]] | None = None
     all_image_urls: list[str] = field(default_factory=list)
     all_image_asset_ids: list[str] = field(default_factory=list)
     media_url_rewrites: dict[str, str] = field(default_factory=dict)

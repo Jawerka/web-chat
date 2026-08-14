@@ -20,10 +20,12 @@ from app.integrations.tool_definitions import TOOL_DEFINITIONS
 from app.integrations.tool_executor import ToolExecutor, ToolResult
 from app.services.agent.subagent.folding import (
     artifacts_from_images,
+    artifacts_from_web_search_payload,
     document_artifact,
     fold_subagent_result,
     fold_to_parent_tool_content,
     quotes_from_extract,
+    quotes_from_web_search_payload,
     strip_raw_extract_from_summary,
 )
 from app.services.agent.subagent.limits import (
@@ -145,6 +147,14 @@ def _ingest_document_tool_result(
         page_url = str(payload.get("url") or args.get("url") or "").strip()
         if page_url:
             art = {"kind": "url", "url": page_url}
+            if art not in artifacts:
+                artifacts.append(art)
+        return
+    if name == "web_search":
+        for quote in quotes_from_web_search_payload(content or ""):
+            if quote not in quotes:
+                quotes.append(quote)
+        for art in artifacts_from_web_search_payload(content or ""):
             if art not in artifacts:
                 artifacts.append(art)
         return

@@ -13,6 +13,24 @@ templates = Jinja2Templates(directory=str(_ROOT / "templates"))
 
 router = APIRouter(tags=["pages"])
 
+_CHAT_CACHE_BUST_JS = (
+    "chat.js",
+    "chat-ws.js",
+    "chat-composer.js",
+)
+
+
+def _static_js_cache_bust(*relative_names: str) -> str:
+    """mtime-based query value so hotfixed chat JS is not served from browser cache."""
+    latest = 0
+    for name in relative_names:
+        path = _ROOT / "static" / "js" / name
+        try:
+            latest = max(latest, int(path.stat().st_mtime))
+        except OSError:
+            continue
+    return str(latest) if latest else "0"
+
 
 @router.get("/login", response_class=HTMLResponse, include_in_schema=False)
 async def login_page(request: Request) -> HTMLResponse:
@@ -30,7 +48,10 @@ async def chat_page(request: Request) -> HTMLResponse:
     return templates.TemplateResponse(
         request,
         "chat.html",
-        {"title": "web-chat"},
+        {
+            "title": "web-chat",
+            "static_js_v": _static_js_cache_bust(*_CHAT_CACHE_BUST_JS),
+        },
     )
 
 

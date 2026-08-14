@@ -120,7 +120,7 @@ async def handle_fetch_url(executor: ToolExecutor, args: dict[str, Any]) -> Tool
 
 
 async def handle_web_search(executor: ToolExecutor, args: dict[str, Any]) -> ToolResult:
-    """Search via WEB_SEARCH_URL; reject clearly when unconfigured (FR-013)."""
+    """Search via ddgs (default) or WEB_SEARCH_URL override; never invent results."""
     import json
 
     import httpx
@@ -140,11 +140,23 @@ async def handle_web_search(executor: ToolExecutor, args: dict[str, Any]) -> Too
                 {"status": "rejected", "error": "timeout", "query": query},
                 ensure_ascii=False,
             )
+        except httpx.HTTPStatusError as exc:
+            code = int(exc.response.status_code) if exc.response is not None else 0
+            err = "rate_limited" if code == 429 else "provider_error"
+            return json.dumps(
+                {
+                    "status": "rejected",
+                    "error": err,
+                    "detail": str(exc),
+                    "query": query,
+                },
+                ensure_ascii=False,
+            )
         except httpx.HTTPError as exc:
             return json.dumps(
                 {
                     "status": "rejected",
-                    "error": "fetch_failed",
+                    "error": "provider_error",
                     "detail": str(exc),
                     "query": query,
                 },

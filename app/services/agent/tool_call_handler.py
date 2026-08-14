@@ -114,6 +114,7 @@ async def apply_tool_result_to_ctx(
         ctx.all_image_asset_ids,
         ctx.media_url_rewrites,
     )
+    _collect_web_sources_into_ctx(ctx, name=name, content=result.content)
     await stream_draft.add_images(
         result.image_urls,
         result.image_asset_ids,
@@ -124,9 +125,10 @@ async def apply_tool_result_to_ctx(
             result.image_asset_ids,
         ):
             await ctx.emit("image", {"urls": [url]})
+    summary = _tool_done_summary(name, result.content, result_content)
     await ctx.emit(
         "tool_done",
-        {"name": name, "summary": result_content[:200]},
+        {"name": name, "summary": summary[:200]},
     )
     ctx.llm_messages.append(
         {
@@ -135,6 +137,61 @@ async def apply_tool_result_to_ctx(
             "content": result_content,
         }
     )
+
+
+def _tool_done_summary(name: str, raw_content: str, capped_content: str) -> str:
+    if name != "web_search":
+        return capped_content[:200]
+    try:
+        import json
+
+        payload = json.loads(raw_content or "")
+    except (json.JSONDecodeError, TypeError):
+        return capped_content[:200]
+    if not isinstance(payload, dict):
+        return capped_content[:200]
+    if payload.get("status") == "rejected":
+        err = str(payload.get("error") or "rejected")
+        return f"web_search · {err}"[:200]
+    query = str(payload.get("query") or "").strip()
+    results = payload.get("results") if isinstance(payload.get("results"), list) else []
+    n = len(results)
+    label = f"{query} · {n} результатов" if query else f"{n} результатов"
+    return label[:200]
+
+
+def _collect_web_sources_into_ctx(
+    ctx: TurnContext,
+    *,
+    name: str,
+    content: str,
+) -> None:
+    import json
+
+    from app.services.agent.subagent.folding import (
+        merge_web_sources,
+        web_sources_from_fetch_payload,
+        web_sources_from_fold_artifacts,
+        web_sources_from_search_payload,
+    )
+
+    new_items: list[dict[str, Any]] = []
+    try:
+        payload = json.loads(content or "")
+    except (json.JSONDecodeError, TypeError):
+        payload = None
+    if name == "web_search" and isinstance(payload, dict):
+        new_items = web_sources_from_search_payload(payload)
+    elif name == "fetch_url" and isinstance(payload, dict):
+        new_items = web_sources_from_fetch_payload(payload)
+    elif name == "spawn_subagent" and isinstance(payload, dict):
+        arts = payload.get("artifacts")
+        new_items = web_sources_from_fold_artifacts(
+            arts if isinstance(arts, list) else None
+        )
+    if not new_items:
+        return
+    ctx.web_sources = merge_web_sources(ctx.web_sources, new_items)
 
 
 async def apply_coalesced_sibling_tool_message(
@@ -196,6 +253,7 @@ async def complete_turn_after_anti_loop(
             existing_message_id=ctx.existing_message_id,
             overflow_note=overflow_note,
             rag_sources=ctx.rag_sources,
+            web_sources=ctx.web_sources,
             reasoning=reasoning,
         )
         await session.commit()

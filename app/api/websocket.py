@@ -40,10 +40,11 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["websocket"])
 
+# "done" intentionally omitted: push after clear_active_task in ws_manager
+# so generation_update never races with in_progress=true alongside done.
 _GEN_PUSH = frozenset({
     "tool_start",
     "tool_done",
-    "done",
     "ack",
     "subagent_start",
     "subagent_done",

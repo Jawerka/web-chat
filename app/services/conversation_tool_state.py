@@ -13,6 +13,7 @@ from app.config import settings
 from app.integrations.media_utils import parse_asset_id_from_url
 
 SD_TOOL_NAMES = frozenset({"generate_image", "img2img", "upscale_images"})
+WEB_TOOL_NAMES = frozenset({"web_search", "fetch_url"})
 
 
 def _normalize_tool_args(name: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -73,9 +74,10 @@ class ConversationToolState:
 
         self._counts_by_name[name] = self._counts_by_name.get(name, 0) + 1
         count = self._counts_by_name[name]
-        if name in SD_TOOL_NAMES and count > self._max_same:
-            raise ToolAntiLoopExceeded(
-                f"Слишком много вызовов {name} в одном ходе "
-                f"(максимум {self._max_same})",
-                kind="max_same",
-            )
+        if name in SD_TOOL_NAMES or name in WEB_TOOL_NAMES:
+            if count > self._max_same:
+                raise ToolAntiLoopExceeded(
+                    f"Слишком много вызовов {name} в одном ходе "
+                    f"(максимум {self._max_same})",
+                    kind="max_same",
+                )

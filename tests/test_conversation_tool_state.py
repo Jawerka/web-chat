@@ -6,8 +6,8 @@ import asyncio
 
 import pytest
 
-from app.services.turn_exceptions import ToolAntiLoopExceeded, TurnCancelled
 from app.services.conversation_tool_state import ConversationToolState, tool_call_signature
+from app.services.turn_exceptions import ToolAntiLoopExceeded, TurnCancelled
 
 
 def test_tool_call_signature_stable() -> None:
@@ -52,6 +52,24 @@ def test_max_same_sd_tool_raises() -> None:
     state.before_tool("img2img", {"n": 3}, cancel_event=ev)
     with pytest.raises(ToolAntiLoopExceeded, match="Слишком много вызовов img2img"):
         state.before_tool("img2img", {"n": 4}, cancel_event=ev)
+
+
+def test_max_same_web_search_raises() -> None:
+    state = ConversationToolState(max_same_tool_per_turn=3)
+    ev = asyncio.Event()
+    for i in range(3):
+        state.before_tool("web_search", {"query": f"q{i}"}, cancel_event=ev)
+    with pytest.raises(ToolAntiLoopExceeded, match="Слишком много вызовов web_search"):
+        state.before_tool("web_search", {"query": "q4"}, cancel_event=ev)
+
+
+def test_max_same_fetch_url_raises() -> None:
+    state = ConversationToolState(max_same_tool_per_turn=3)
+    ev = asyncio.Event()
+    for i in range(3):
+        state.before_tool("fetch_url", {"url": f"https://ex.example/{i}"}, cancel_event=ev)
+    with pytest.raises(ToolAntiLoopExceeded, match="Слишком много вызовов fetch_url"):
+        state.before_tool("fetch_url", {"url": "https://ex.example/4"}, cancel_event=ev)
 
 
 def test_cancel_before_tool() -> None:

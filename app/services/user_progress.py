@@ -19,6 +19,8 @@ STAGE_DOC_READ = "doc_read"
 STAGE_WD_TAGGER = "wd_tagger"
 STAGE_GALLERY = "gallery"
 STAGE_SAVE_MEDIA = "save_media"
+STAGE_WEB_SEARCH = "web_search"
+STAGE_WEB_FETCH = "web_fetch"
 
 _SD_TOOLS = frozenset({"generate_image", "img2img", "upscale_images"})
 
@@ -29,6 +31,8 @@ _TOOL_STAGE: dict[str, str] = {
     "extract_text": STAGE_DOC_READ,
     "search_conversation_documents": STAGE_DOC_READ,
     "get_gallery": STAGE_GALLERY,
+    "web_search": STAGE_WEB_SEARCH,
+    "fetch_url": STAGE_WEB_FETCH,
 }
 
 _STAGE_LABEL: dict[str, str] = {
@@ -42,6 +46,8 @@ _STAGE_LABEL: dict[str, str] = {
     STAGE_WD_TAGGER: "Распознавание тегов изображения",
     STAGE_GALLERY: "Галерея",
     STAGE_SAVE_MEDIA: "Сохраняю",
+    STAGE_WEB_SEARCH: "Поиск в интернете…",
+    STAGE_WEB_FETCH: "Загрузка страницы…",
 }
 
 

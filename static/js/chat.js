@@ -56,6 +56,7 @@ class ChatApp {
     this._generationSyncTimer = null;
     this._globalSyncTimer = null;
     this._generationResumeActive = false;
+    this._turnSettling = false;
     this._generationWatchRunning = false;
     this._generationHadImages = false;
     this._generationNotifyPending = false;
@@ -972,6 +973,7 @@ class ChatApp {
     const cj = m.content_json || {};
     const imgN = (cj.images || []).length + (cj.image_asset_ids || []).length;
     const ragN = Array.isArray(cj.rag_sources) ? cj.rag_sources.length : 0;
+    const webN = Array.isArray(cj.web_sources) ? cj.web_sources.length : 0;
     const reasoningLen = typeof cj.reasoning === 'string' ? cj.reasoning.length : 0;
     return [
       m.role,
@@ -980,6 +982,7 @@ class ChatApp {
       imgN,
       cj.turn_phase || '',
       ragN,
+      webN,
       reasoningLen,
     ].join(':');
   }
@@ -1559,6 +1562,7 @@ class ChatApp {
       onGenerationUpdate: (msg) => this.onGenerationUpdate(msg),
       onAck: (msg) => this.onAck(msg),
       onDone: (msg) => this.onTurnDone(msg),
+      onConversationTitle: (title) => this.onConversationTitle(title),
       onWsError: (message, code, errorId) => this.onWsError(message, code, errorId),
       onConnected: (msg) => this._onWsConnected(msg),
       onAssistantDraft: (msg) => this._onAssistantDraft(msg),
@@ -1788,7 +1792,11 @@ class ChatApp {
     const stage = name === 'upscale_images' ? 'sd_upscale' : (
       name === 'generate_image' || name === 'img2img' ? 'sd_render' : (
         name === 'extract_text' ? 'doc_read' : (
-          name === 'get_gallery' ? 'gallery' : 'llm_tools'
+          name === 'get_gallery' ? 'gallery' : (
+            name === 'web_search' ? 'web_search' : (
+              name === 'fetch_url' ? 'web_fetch' : 'llm_tools'
+            )
+          )
         )
       )
     );
@@ -1806,7 +1814,11 @@ class ChatApp {
         || 'Повторный вызов пропущен: лимит в этом ходе.';
       this.showProgress(toolLabel, {
         stage: name === 'upscale_images' ? 'sd_upscale' : (
-          name === 'generate_image' || name === 'img2img' ? 'sd_render' : 'llm_tools'
+          name === 'generate_image' || name === 'img2img' ? 'sd_render' : (
+            name === 'web_search' ? 'web_search' : (
+              name === 'fetch_url' ? 'web_fetch' : 'llm_tools'
+            )
+          )
         ),
         tool: name,
         detail,
@@ -1814,12 +1826,18 @@ class ChatApp {
       this._scheduleScrollToBottom();
       return;
     }
+    const detail = (name === 'web_search' && (summary || '').trim())
+      ? String(summary).trim()
+      : '';
     if (
       this.streamEl
       && !this.streamText
       && !this.streamImagesEl?.children.length
     ) {
-      this.showProgress(null, { stage: 'llm_thinking' });
+      this.showProgress(null, {
+        stage: 'llm_thinking',
+        ...(detail ? { detail } : {}),
+      });
     } else if (!this.streamText) {
       this.hideProgress();
     }
@@ -1938,13 +1956,35 @@ class ChatApp {
     this._scheduleScrollToBottom();
   }
 
+  _setConvInProgress(inProgress) {
+    const flag = Boolean(inProgress);
+    if (this.currentConv) this.currentConv.in_progress = flag;
+    const conv = this.conversations.find((c) => c.id === this.currentConvId);
+    if (conv) conv.in_progress = flag;
+  }
+
   onGenerationUpdate(msg) {
     if (!msg || !this.currentConvId) return;
-    if (msg.in_progress) {
+    const inProgress = Boolean(msg.in_progress);
+    this._setConvInProgress(inProgress);
+    if (inProgress) {
+      if (this._turnSettling) {
+        WebChatComposer.syncSendState(this);
+        return;
+      }
+      if (this.streaming) {
+        // Live turn: progress only — do not re-arm resume after done race.
+        this._syncResumeProgress(msg);
+        WebChatComposer.syncSendState(this);
+        return;
+      }
       this._generationResumeActive = true;
       this._ensureStreamTarget();
+    } else {
+      this._generationResumeActive = false;
     }
     this._syncResumeProgress(msg);
+    WebChatComposer.syncSendState(this);
   }
 
   _clearGenerationSyncTimer() {
@@ -2215,6 +2255,10 @@ class ChatApp {
 
   _ensureStreamTarget() {
     if (this.streamEl) return true;
+    // Late tool/progress after endStreaming must not re-arm «генерация».
+    if (!this.streaming && !this._generationResumeActive) {
+      return false;
+    }
     if (!this._generationResumeActive) {
       this._generationResumeActive = true;
       if (!this._generationWatchRunning) this._watchGenerationUntilDone();
@@ -2348,32 +2392,55 @@ class ChatApp {
     });
   }
 
+  onConversationTitle(title) {
+    const t = (title || '').trim();
+    if (!t || !this.currentConvId) return;
+    if (this.currentConv) this.currentConv.title = t;
+    const conv = this.conversations.find((c) => c.id === this.currentConvId);
+    if (conv) conv.title = t;
+    this._setSettingsChatTitle(t);
+    this._conversationsFingerprint = '';
+    void this.loadConversations();
+  }
+
   onTurnDone(msg) {
     const assistantMessageId = msg?.assistant_message_id;
     const conversationTitle = msg?.conversation_title;
     WebChatPreloadModels?.recordWarmedAt?.();
+    this._turnSettling = true;
     this._clearGenerationSyncTimer();
     this._generationResumeActive = false;
+    this._setConvInProgress(false);
+    WebChatComposer.syncSendState(this);
     this.hideProgress();
     this._notifyGenerationComplete({ conversationTitle });
     const hadRegenerate = this._regenerating;
     this._regenerating = false;
 
+    const applyTitle = () => {
+      if (conversationTitle && this.currentConv) {
+        this.currentConv.title = conversationTitle;
+        const conv = this.conversations.find((c) => c.id === this.currentConvId);
+        if (conv) conv.title = conversationTitle;
+        this._setSettingsChatTitle(conversationTitle);
+      }
+      this._conversationsFingerprint = '';
+      void this.loadConversations();
+    };
+
     const afterReload = () => {
       void (async () => {
-        if (assistantMessageId) {
-          await this._syncAssistantImagesToDom(assistantMessageId);
+        try {
+          if (assistantMessageId) {
+            await this._syncAssistantImagesToDom(assistantMessageId);
+          }
+          await this._attachRagSourcesAfterTurn(assistantMessageId);
+        } catch (err) {
+          this.log?.warn('chat', `after done: ${err?.message || err}`);
+        } finally {
+          this.endStreaming();
+          applyTitle();
         }
-        await this._attachRagSourcesAfterTurn(assistantMessageId);
-        this.endStreaming();
-        if (conversationTitle && this.currentConv) {
-          this.currentConv.title = conversationTitle;
-          const conv = this.conversations.find((c) => c.id === this.currentConvId);
-          if (conv) conv.title = conversationTitle;
-          this._setSettingsChatTitle(conversationTitle);
-        }
-        this._conversationsFingerprint = '';
-        void this.loadConversations();
       })();
     };
 
@@ -2383,15 +2450,20 @@ class ChatApp {
 
     if (assistantMessageId && hasLiveStream && !hadRegenerate) {
       void (async () => {
-        await this._syncFinalAssistantText(assistantMessageId);
-        this._finalizeStreamRow(assistantMessageId);
-        this._settleAllStreamRows();
         try {
-          this._messagesFingerprint = await this._messagesFingerprintFromServer();
-        } catch {
-          /* fingerprint optional */
+          await this._syncFinalAssistantText(assistantMessageId);
+          this._finalizeStreamRow(assistantMessageId);
+          this._settleAllStreamRows();
+          try {
+            this._messagesFingerprint = await this._messagesFingerprintFromServer();
+          } catch {
+            /* fingerprint optional */
+          }
+        } catch (err) {
+          this.log?.warn('chat', `finalize done: ${err?.message || err}`);
+        } finally {
+          afterReload();
         }
-        afterReload();
       })();
       return;
     }
@@ -2435,6 +2507,15 @@ class ChatApp {
         const msgEl = row?.querySelector('.chat-message.assistant');
         if (msgEl && !msgEl.querySelector('.message-rag-sources')) {
           const block = WebChatMessageBlocks.buildMessageRagSources(ragHits);
+          if (block) msgEl.appendChild(block);
+        }
+      }
+      const webHits = target.content_json?.web_sources;
+      if (webHits?.length) {
+        const row = this._findRow(messageId);
+        const msgEl = row?.querySelector('.chat-message.assistant');
+        if (msgEl && !msgEl.querySelector('.message-web-sources')) {
+          const block = WebChatMessageBlocks.buildMessageWebSources(webHits);
           if (block) msgEl.appendChild(block);
         }
       }
@@ -2583,6 +2664,8 @@ class ChatApp {
   endStreaming() {
     this._clearGenerationSyncTimer();
     this._generationResumeActive = false;
+    this._turnSettling = false;
+    this._setConvInProgress(false);
     this.streaming = false;
     this._uiActivityStage = null;
     this._activeSubagents = new Map();

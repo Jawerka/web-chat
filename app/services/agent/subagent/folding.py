@@ -158,6 +158,140 @@ def quotes_from_search_payload(content: str) -> list[str]:
     return quotes
 
 
+def merge_web_sources(
+    existing: list[dict[str, Any]] | None,
+    new_items: list[dict[str, Any]] | None,
+) -> list[dict[str, Any]]:
+    """Merge web source registries; dedupe by URL (first wins)."""
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for item in list(existing or []) + list(new_items or []):
+        if not isinstance(item, dict):
+            continue
+        url = str(item.get("url") or "").strip()
+        if not url or url in seen:
+            continue
+        seen.add(url)
+        entry: dict[str, Any] = {
+            "url": url,
+            "source": str(item.get("source") or "web_search"),
+        }
+        title = str(item.get("title") or "").strip()
+        if title:
+            entry["title"] = title
+        hid = item.get("id")
+        if isinstance(hid, int) and hid >= 1:
+            entry["id"] = hid
+        elif hid is not None:
+            try:
+                parsed_id = int(hid)
+                if parsed_id >= 1:
+                    entry["id"] = parsed_id
+            except (TypeError, ValueError):
+                pass
+        out.append(entry)
+    return out
+
+
+def web_sources_from_search_payload(payload: dict[str, Any] | None) -> list[dict[str, Any]]:
+    if not isinstance(payload, dict) or payload.get("status") == "rejected":
+        return []
+    items: list[dict[str, Any]] = []
+    for hit in payload.get("results") or []:
+        if not isinstance(hit, dict):
+            continue
+        url = str(hit.get("url") or "").strip()
+        if not url:
+            continue
+        entry: dict[str, Any] = {
+            "url": url,
+            "title": str(hit.get("title") or ""),
+            "source": "web_search",
+        }
+        hid = hit.get("id")
+        if hid is not None:
+            try:
+                entry["id"] = int(hid)
+            except (TypeError, ValueError):
+                pass
+        items.append(entry)
+    return merge_web_sources(None, items)
+
+
+def web_sources_from_fetch_payload(
+    payload: dict[str, Any] | None,
+    *,
+    fallback_url: str = "",
+) -> list[dict[str, Any]]:
+    if not isinstance(payload, dict) or payload.get("status") == "rejected":
+        return []
+    url = str(payload.get("url") or fallback_url or "").strip()
+    if not url:
+        return []
+    title = str(payload.get("title") or "").strip()
+    entry: dict[str, Any] = {"url": url, "source": "fetch_url"}
+    if title:
+        entry["title"] = title
+    return [entry]
+
+
+def web_sources_from_fold_artifacts(
+    artifacts: list[dict[str, Any]] | None,
+) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    for art in artifacts or []:
+        if not isinstance(art, dict):
+            continue
+        if str(art.get("kind") or "").lower() != "url":
+            continue
+        url = str(art.get("url") or "").strip()
+        if not url:
+            continue
+        items.append({"url": url, "source": "web_search", "title": str(art.get("title") or "")})
+    return merge_web_sources(None, items)
+
+
+def quotes_from_web_search_payload(content: str) -> list[str]:
+    """Quotes from web_search tool JSON (snippets)."""
+    try:
+        payload = json.loads(content)
+    except (json.JSONDecodeError, TypeError):
+        return []
+    if not isinstance(payload, dict) or payload.get("status") == "rejected":
+        return []
+    quotes: list[str] = []
+    for hit in payload.get("results") or []:
+        if not isinstance(hit, dict):
+            continue
+        snippet = str(hit.get("snippet") or "").strip()
+        if snippet:
+            quotes.append(_clip(snippet, MAX_QUOTE_CHARS))
+        if len(quotes) >= MAX_QUOTES:
+            break
+    return quotes
+
+
+def artifacts_from_web_search_payload(content: str) -> list[dict[str, Any]]:
+    """URL artifacts from web_search tool JSON."""
+    try:
+        payload = json.loads(content)
+    except (json.JSONDecodeError, TypeError):
+        return []
+    if not isinstance(payload, dict) or payload.get("status") == "rejected":
+        return []
+    out: list[dict[str, Any]] = []
+    for hit in payload.get("results") or []:
+        if not isinstance(hit, dict):
+            continue
+        url = str(hit.get("url") or "").strip()
+        if not url:
+            continue
+        art = {"kind": "url", "url": url}
+        if art not in out:
+            out.append(art)
+    return out
+
+
 def compact_document_search_hits(
     hits: list[dict[str, Any]] | None,
     *,

@@ -304,6 +304,17 @@ class ConnectionManager:
                         "turn task завершилась с ошибкой: conv=%s",
                         conversation_id,
                     )
+                # After clear: in_progress=false. Do not push from emit("done")
+                # while the turn task is still marked busy.
+                try:
+                    from app.api.ws_events import broadcast_generation_update
+
+                    asyncio.create_task(broadcast_generation_update(conversation_id))
+                except Exception:
+                    logger.exception(
+                        "generation_update after turn done failed: conv=%s",
+                        conversation_id,
+                    )
 
             self.set_active_task(conversation_id, task)
             task.add_done_callback(_on_turn_done)

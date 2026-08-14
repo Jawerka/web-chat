@@ -22,10 +22,8 @@ GENERAL_TOOLS_BASE: tuple[str, ...] = ("extract_text", "fetch_url")
 
 
 def web_role_tools() -> tuple[str, ...]:
-    """web: fetch_url; web_search только при заданном WEB_SEARCH_URL."""
-    if (settings.web_search_url or "").strip():
-        return WEB_TOOLS_BASE + ("web_search",)
-    return WEB_TOOLS_BASE
+    """web: fetch_url + web_search (ddgs or WEB_SEARCH_URL)."""
+    return WEB_TOOLS_BASE + ("web_search",)
 
 
 # Обратная совместимость для импортов: базовый набор без условного search.

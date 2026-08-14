@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import uuid
 from typing import Any
 
@@ -21,9 +23,11 @@ from app.services.agent.types import AgentTurnResult, EventEmitter
 from app.services.conversation_title_service import maybe_generate_conversation_title
 from app.services.message_builder import canonical_stored_image_urls, finalize_assistant_text
 from app.services.streaming_draft import AssistantStreamDraft
+from app.services.turn_db import open_turn_session
 from app.services.turn_realtime import turn_realtime
 from app.services.turn_status import patch_completed
 
+logger = logging.getLogger(__name__)
 
 def merge_streamed_llm_text(
     streamed: str,
@@ -160,6 +164,7 @@ async def persist_assistant_message(
     overflow_note: str | None = None,
     existing_message_id: uuid.UUID | None = None,
     rag_sources: list[dict[str, Any]] | None = None,
+    web_sources: list[dict[str, Any]] | None = None,
     reasoning: str | None = None,
     source_user_message_id: uuid.UUID | None = None,
     subagents: list[dict[str, Any]] | None = None,
@@ -192,6 +197,8 @@ async def persist_assistant_message(
     }
     if rag_sources:
         payload["rag_sources"] = rag_sources
+    if web_sources:
+        payload["web_sources"] = web_sources
     if snapshot:
         payload[CONTENT_KEY_SUBAGENTS] = snapshot
     content_json = patch_completed(payload)
@@ -224,20 +231,40 @@ async def emit_turn_done(
     llm_client: Any,
     llm_model: str | None = None,
 ) -> None:
-    """Событие done + опционально автозаголовок беседы."""
-    new_title = await maybe_generate_conversation_title(
-        session,
-        conversation_id,
-        llm_client,
-        model=llm_model,
-    )
+    """Сначала ``done`` (разблокировка UI); автозаголовок — в фоне.
+
+    Автозаголовок ходит в LLM и может занять секунды; нельзя держать
+    streaming/busy хода до его завершения (особенно после web_search).
+    """
+    del session  # title uses its own session in background
     payload: dict[str, Any] = {
         "assistant_message_id": str(assistant_message.id),
     }
-    if new_title:
-        payload["conversation_title"] = new_title
     turn_realtime().clear_progress(conversation_id)
     await emit("done", payload)
+
+    async def _autotitle_bg() -> None:
+        try:
+            async with open_turn_session() as title_session:
+                new_title = await maybe_generate_conversation_title(
+                    title_session,
+                    conversation_id,
+                    llm_client,
+                    model=llm_model,
+                )
+                await title_session.commit()
+            if new_title:
+                await emit(
+                    "conversation_title",
+                    {"conversation_title": new_title},
+                )
+        except Exception:
+            logger.exception(
+                "autotitle after done failed: conv=%s",
+                conversation_id,
+            )
+
+    asyncio.create_task(_autotitle_bg())
 
 
 async def complete_after_tool_limit(
@@ -258,6 +285,7 @@ async def complete_after_tool_limit(
     existing_message_id: uuid.UUID | None = None,
     overflow_note: str | None = None,
     rag_sources: list[dict[str, Any]] | None = None,
+    web_sources: list[dict[str, Any]] | None = None,
     reasoning: str | None = None,
     source_user_message_id: uuid.UUID | None = None,
     subagents: list[dict[str, Any]] | None = None,
@@ -277,6 +305,7 @@ async def complete_after_tool_limit(
         overflow_note=overflow_note,
         existing_message_id=existing_message_id,
         rag_sources=rag_sources,
+        web_sources=web_sources,
         reasoning=reasoning,
         source_user_message_id=source_user_message_id or user_message.id,
         subagents=subagents,

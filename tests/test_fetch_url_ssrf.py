@@ -1,4 +1,4 @@
-"""T048: fetch_url SSRF deny + HTML→text fold; web_search unconfigured reject."""
+"""T048: fetch_url SSRF deny + HTML→text fold; web_search ddgs/role matrix (009)."""
 
 from __future__ import annotations
 
@@ -194,7 +194,9 @@ async def test_fetch_url_via_executor_mock_page() -> None:
 
 
 @pytest.mark.asyncio
-async def test_web_search_unconfigured_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_web_search_empty_url_uses_ddgs_path(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(
         "app.services.agent.subagent.web_fetch.settings.web_search_url",
         "",
@@ -203,25 +205,46 @@ async def test_web_search_unconfigured_rejected(monkeypatch: pytest.MonkeyPatch)
         "app.config.settings.web_search_url",
         "",
     )
-    executor = ToolExecutor()
-    result = await executor.run("web_search", {"query": "find something online"})
+
+    async def _fake(query: str) -> dict:
+        return {
+            "status": "ok",
+            "query": query,
+            "provider": "ddgs",
+            "results": [
+                {
+                    "title": "T",
+                    "url": "https://example.com/",
+                    "snippet": "S",
+                }
+            ],
+        }
+
+    with patch(
+        "app.services.agent.subagent.web_fetch._web_search_via_ddgs",
+        side_effect=_fake,
+    ):
+        executor = ToolExecutor()
+        result = await executor.run("web_search", {"query": "find something online"})
     payload = json.loads(result.content)
-    assert payload["status"] == "rejected"
-    assert payload["error"] == "web_search_unconfigured"
+    assert payload["status"] == "ok"
+    assert payload["provider"] == "ddgs"
+    assert "error" not in payload
 
 
-def test_web_role_tools_assign_fetch_and_conditional_search(
+def test_web_role_tools_always_include_search(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr("app.services.agent.subagent.roles.settings.web_search_url", "")
-    assert web_role_tools() == ("fetch_url",)
+    assert web_role_tools() == ("fetch_url", "web_search")
     profile = get_role_profile("web", depth=1)
-    assert profile.tool_names == ("fetch_url",)
-    assert "web_search" not in profile.tool_names
+    assert profile.tool_names == ("fetch_url", "web_search")
+    assert "web_search" in profile.tool_names
 
     general = get_role_profile("general", depth=1)
     assert "fetch_url" in general.tool_names
     assert "extract_text" in general.tool_names
+    assert "web_search" not in general.tool_names
 
     monkeypatch.setattr(
         "app.services.agent.subagent.roles.settings.web_search_url",

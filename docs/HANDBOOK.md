@@ -1392,9 +1392,9 @@ sequenceDiagram
 
 **Глубина 2.** `0` = координатор (не строка в `subagent_runs`), `1` = субагент, `2` = специалист (`parent_run_id`). `spawn_subagent` при `depth >= MAX_SUBAGENT_DEPTH` (2) отклоняется без вызова LLM. Живых слотов на ход ≤ `MAX_CONCURRENT_SUBAGENTS` (2); сбой одного run не затирает свёртку соседа. SD по-прежнему `Semaphore(1)` на процесс. Отмена хода (`cancel_event`) каскадом ставит детям `cancelled`.
 
-**Роли worker.** `image` — SD-подмножество пресета родителя (txt2img vs img2img); `document` — `extract_text` + `search_conversation_documents` только своей беседы; `web` — `fetch_url` (SSRF: LAN/loopback запрещены), `web_search` только если задан `WEB_SEARCH_URL`; `general` — `extract_text`, `fetch_url`, и `spawn_subagent` пока depth < max.
+**Роли worker.** `image` — SD-подмножество пресета родителя (txt2img vs img2img); `document` — `extract_text` + `search_conversation_documents` только своей беседы; `web` — `fetch_url` (SSRF: LAN/loopback запрещены) и **всегда** `web_search` (по умолчанию встроенный **ddgs** без API-ключа; если задан `WEB_SEARCH_URL` — `GET ?q=` override); `general` — `extract_text`, `fetch_url`, и `spawn_subagent` пока depth < max (**без** прямого `web_search` — только через `spawn_subagent(role="web")`).
 
-**Пресеты координатора** (к набору 002 добавлен `spawn_subagent`): `default`, `image_gen`, `img2img`, `document_analysis`.
+**Пресеты координатора** (к набору 002 добавлен `spawn_subagent`; в 009 у `default` также `web_search`): `default` (+ `web_search`, **без** `fetch_url`), `image_gen`, `img2img`, `document_analysis` (image/document пресеты без прямого `web_search`). Спека поиска: [`specs/009-agent-web-search/`](../specs/009-agent-web-search/). Grounding (010): [`specs/010-web-search-grounding/`](../specs/010-web-search-grounding/) — hits с `id` 1…N + `results_text`, cite-or-abstain в промптах, `content_json.web_sources` из реальных tool-results (не из текста модели), UI «Источники из сети» / live «Поиск в интернете…», fold `web_search` → quotes/artifacts url, anti-loop count для `web_search`/`fetch_url` (max 3/turn). Auto-fetch всех hits нет.
 
 **UI / F5.** Компактный статус в пузыре **текущего** ответа (роль + title/stage + «идёт»), без пузырей внутреннего диалога worker (007 FR-014). Live-бейдж заметнее muted-текста. WS без новых type: `subagent_start` / `subagent_progress` / `subagent_done`; `progress.subagents[]` и `connected.subagents` при живых run; черновик хранит `active_subagents`. После `done` / finalize в `content_json.subagents` — постоянная метка (роль, итоговый статус, title/summary); клиент **не прячет** её при settle хода и после F5. При наличии `summary` метка раскрывается (`<details>`), полный `trace_json` в ленту не отдаётся. `GET /messages` сверяет снимок с `subagent_runs` (канон факта); ложный «успех» без строки учёта не показывается. Ключ элемента — `id` (= `subagent_runs.id`), не `run_id`. Кэш `subagents` / `active_subagents` в LLM-историю не уходит.
 
@@ -2236,6 +2236,8 @@ MVP считается готовым после завершения **этап
 | Техдолг audit | [x] | 2026-05-29 | `AttachmentService.get_by_id`, `MediaService.get_asset`; restore systemctl-first |
 | 007-llm-subagents | [x] | 2026-08-14 | Координатор, свёртка ≤4096, глубина 2, in-process spawn (не MCP self-call); §9.6 |
 | 008-subagent-ui-visibility | [x] | 2026-08-14 | Live-бейдж + постоянная метка `content_json.subagents` (сверка с `subagent_runs`); CSS-зазор user/waiting; §9.6 |
+| 009-agent-web-search | [x] | 2026-08-14 | `web_search`: ddgs по умолчанию, опциональный `WEB_SEARCH_URL`; tool у `default` + роль `web`; §9.6 |
+| 010-web-search-grounding | [x] | 2026-08-14 | Cite-or-abstain, `web_sources` UI, fold hits, anti-loop web; §9.6 |
 
 ---
 

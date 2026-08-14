@@ -63,6 +63,9 @@
         case 'done':
           h.onDone?.(msg);
           break;
+        case 'conversation_title':
+          h.onConversationTitle?.(msg.conversation_title || msg.title || '');
+          break;
         case 'error':
           h.onWsError?.(msg.message, msg.code, msg.error_id);
           break;

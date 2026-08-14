@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Web search tool result (010)",
+  "description": "JSON payload returned by web_search (chat and MCP). Extends 009 with hit id and results_text for cite-or-abstain.",
+  "oneOf": [
+    {
+      "type": "object",
+      "required": ["status", "query", "provider", "results", "results_text"],
+      "properties": {
+        "status": { "const": "ok" },
+        "query": { "type": "string", "minLength": 1 },
+        "provider": { "type": "string", "enum": ["ddgs", "url"] },
+        "results_text": {
+          "type": "string",
+          "description": "Human-readable numbered blocks for LLM citation [n]."
+        },
+        "results": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "title", "url", "snippet"],
+            "properties": {
+              "id": { "type": "integer", "minimum": 1 },
+              "title": { "type": "string" },
+              "url": { "type": "string" },
+              "snippet": {
+                "type": "string",
+                "description": "Clipped to about 400 characters."
+              }
+            },
+            "additionalProperties": true
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    {
+      "type": "object",
+      "required": ["status", "error"],
+      "properties": {
+        "status": { "const": "rejected" },
+        "error": {
+          "type": "string",
+          "enum": [
+            "empty_query",
+            "timeout",
+            "provider_error",
+            "rate_limited",
+            "invalid_web_search_url"
+          ]
+        },
+        "query": { "type": "string" },
+        "detail": { "type": "string" }
+      },
+      "additionalProperties": true
+    }
+  ]
+}

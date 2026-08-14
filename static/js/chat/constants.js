@@ -31,6 +31,8 @@
     'gallery',
     'llm_tools',
     'save_media',
+    'web_search',
+    'web_fetch',
   ]);
 
   const MESSAGE_SKELETON_ROWS = 4;

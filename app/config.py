@@ -114,7 +114,9 @@ class Settings(BaseSettings):
     # 0 = использовать MCP_TIMEOUT
     subagent_timeout_sec: int = 0
     max_fetch_url_bytes: int = 1_572_864
+    # Empty WEB_SEARCH_URL → built-in ddgs; non-empty → GET ?q= override
     web_search_url: str = ""
+    web_search_max_results: int = 5
     # Ф1: снимок каталога @alias в system prompt (macro_context=full)
     macro_context_full_max_chars: int = 12_000
     macro_context_full_max_macros: int = 80

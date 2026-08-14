@@ -197,8 +197,9 @@ def register_subagent_network_tools(mcp_server: FastMCP) -> None:
     @mcp_server.tool()
     def web_search(query: str) -> str:
         """
-        Search via WEB_SEARCH_URL. Rejects clearly when the endpoint is unset.
+        Web search: built-in ddgs when WEB_SEARCH_URL is empty, else GET URL?q=.
 
+        Returns JSON with status/query/provider/results. Never invents hits.
         Chat never calls this over HTTP; MCP clients share the same handler.
         """
         from app.integrations.tools.handlers import handle_web_search

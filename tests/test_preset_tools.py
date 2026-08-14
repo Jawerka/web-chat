@@ -51,10 +51,19 @@ def test_default_preset_file_tools_without_sd() -> None:
     names = {t["function"]["name"] for t in tools_for_preset_slug("default")}
     assert "extract_text" in names
     assert "get_gallery" in names
+    assert "web_search" in names
     assert "spawn_subagent" in names
+    assert "fetch_url" not in names
     assert "generate_image" not in names
     assert "img2img" not in names
     assert "upscale_images" not in names
+
+
+def test_image_presets_exclude_web_search() -> None:
+    for slug in ("image_gen", "img2img", "document_analysis"):
+        names = {t["function"]["name"] for t in tools_for_preset_slug(slug)}
+        assert "web_search" not in names
+        assert "web_search" not in PRESET_TOOL_NAMES[slug]
 
 
 def test_document_analysis_preset_includes_spawn_subagent() -> None:
