@@ -54,7 +54,8 @@ def get_role_profile(
     Неизвестная роль — ValueError (handler вернёт rejected).
     spawn_subagent только у general при depth < MAX_SUBAGENT_DEPTH
     (координатор=0, worker=1 может spawn, specialist=2 — нет).
-    Роль image: SD-tools пересекаются с пресетом родителя (txt2img vs img2img).
+    Роль image: матрица SD по пресету родителя (txt2img/img2img vs полный набор
+    на Default/DOC) — см. parent_preset_image_tools.
     parent_tool_names=None — полный IMAGE_TOOLS (пресет неизвестен).
     """
     key = (role or "").strip().lower()
@@ -89,9 +90,21 @@ def role_may_spawn(role: str, *, depth: int) -> bool:
 
 
 def parent_preset_image_tools(preset_tool_names: tuple[str, ...] | list[str]) -> tuple[str, ...]:
-    """SD-подмножество роли image по tools пресета родителя (txt2img vs img2img)."""
+    """
+    SD-набор роли image по tools пресета родителя.
+
+    - только generate_image (вкладка txt2img) → без img2img;
+    - только img2img (вкладка img2img) → без generate_image, с get_gallery;
+    - иначе (default, DOC, оба или ни одного SD-gen) → полный IMAGE_TOOLS.
+    """
     allowed = set(preset_tool_names)
-    return tuple(name for name in IMAGE_TOOLS if name in allowed)
+    has_txt = "generate_image" in allowed
+    has_img2img = "img2img" in allowed
+    if has_txt and not has_img2img:
+        return tuple(name for name in IMAGE_TOOLS if name != "img2img")
+    if has_img2img and not has_txt:
+        return tuple(name for name in IMAGE_TOOLS if name != "generate_image")
+    return IMAGE_TOOLS
 
 
 def max_role_tool_rounds() -> int:

@@ -297,3 +297,96 @@ def test_img2img_classic_legacy_defaults(
     assert payload["steps"] == settings.sd_steps
     assert payload["negative_prompt"] == settings.sd_negative_prompt
     assert "distilled_cfg_scale" not in payload
+
+
+def test_format_gallery_list_empty() -> None:
+    from app.integrations.sd_tools import format_gallery_list
+
+    assert format_gallery_list([]) == "Галерея пуста."
+
+
+def test_format_gallery_list_items() -> None:
+    from app.integrations.sd_tools import format_gallery_list
+    from app.services.gallery_service import GalleryItem
+
+    items = [
+        GalleryItem(
+            id="a",
+            filename="one.png",
+            url="/media/generated/one.png",
+            thumb_url="/media/generated/one.png",
+            size_kb=12.5,
+            mtime=1.0,
+            source="db",
+        ),
+        GalleryItem(
+            id="b",
+            filename="two.png",
+            url="/media/generated/two.png",
+            thumb_url="/media/generated/two.png",
+            size_kb=3.0,
+            mtime=2.0,
+            source="disk",
+        ),
+    ]
+    text = format_gallery_list(items)
+    assert "Галерея (2 изображений)" in text
+    assert "one.png" in text
+    assert "БД" in text
+    assert "диск" in text
+    assert "/media/generated/one.png" in text
+
+
+@pytest.mark.asyncio
+async def test_handle_get_gallery_uses_async_path_without_asyncio_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Chat path must await list on the running loop (no nested asyncio.run)."""
+    from unittest.mock import AsyncMock, MagicMock
+
+    from app.integrations.sd_tools import format_gallery_list
+    from app.integrations.tools import handlers
+    from app.services.gallery_service import GalleryItem
+
+    item = GalleryItem(
+        id="x",
+        filename="shot.png",
+        url="/media/asset/x",
+        thumb_url="/media/asset/x",
+        size_kb=1.0,
+        mtime=1.0,
+        source="db",
+    )
+
+    async def _fake_list(session, limit=20, **kwargs):
+        assert limit == 5
+        return [item]
+
+    monkeypatch.setattr(
+        "app.services.gallery_service.list_gallery_images",
+        _fake_list,
+    )
+
+    class _SessCtx:
+        async def __aenter__(self):
+            return MagicMock()
+
+        async def __aexit__(self, *args):
+            return False
+
+    monkeypatch.setattr(
+        "app.db.session.async_session_factory",
+        lambda: _SessCtx(),
+    )
+
+    async def _timeout(name, coro):
+        return await coro
+
+    executor = MagicMock()
+    executor._emit_tool_progress = AsyncMock()
+    executor._with_tool_timeout = AsyncMock(side_effect=_timeout)
+    executor._tool_timeout_result = MagicMock()
+
+    result = await handlers.handle_get_gallery(executor, {"limit": 5})
+    assert result.content == format_gallery_list([item])
+    executor._emit_tool_progress.assert_awaited_once_with("get_gallery")

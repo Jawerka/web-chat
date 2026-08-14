@@ -41,7 +41,18 @@
 | `img2img` | `img2img`, `upscale_images`, `spawn_subagent` |
 | `document_analysis` | `extract_text`, `spawn_subagent` |
 
-Роли worker **не** получают лишние tools пресета (image-worker в document_analysis не зовёт txt2img).
+### Матрица tools роли `image` (worker)
+
+Интерпретация «все инструменты» на Default/DOC: полный набор SD у **image-worker**, не у координатора. Роли `document` / `web` / `general` без изменений.
+
+| Вкладка (preset slug) | Tools image-worker |
+|-----------------------|--------------------|
+| Default (`default`) | `generate_image`, `img2img`, `upscale_images`, `get_gallery` |
+| DOC (`document_analysis`) | то же (полный `IMAGE_TOOLS`) |
+| txt2img (`image_gen`) | `generate_image`, `upscale_images`, `get_gallery` — **без** `img2img` |
+| img2img (`img2img`) | `img2img`, `upscale_images`, `get_gallery` — **без** `generate_image` |
+
+Правило взаимного исключения txt2img↔img2img — только на вкладках `image_gen` / `img2img`. На Default/DOC worker получает оба режима генерации.
 
 ## MCP
 

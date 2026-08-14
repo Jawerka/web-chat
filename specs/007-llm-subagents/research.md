@@ -67,18 +67,30 @@
 
 | role | tools | когда |
 |------|--------|--------|
-| `image` | `generate_image` / `img2img` / `upscale_images` / `get_gallery` по пресету родителя | генерация и перерисовка |
+| `image` | матрица ниже (не слепое пересечение с tools координатора) | генерация и перерисовка |
 | `document` | `extract_text`, `search_conversation_documents` | PDF/поиск по беседе |
 | `web` | `fetch_url`; `web_search` только если задан `WEB_SEARCH_URL` | чтение страниц |
 | `general` | `extract_text`, `fetch_url`, `spawn_subagent` (если depth < max) | составные поручения |
 
+Матрица image-worker по вкладке родителя:
+
+| preset slug | Tools image-worker |
+|-------------|--------------------|
+| `default` | полный `IMAGE_TOOLS`: `generate_image`, `img2img`, `upscale_images`, `get_gallery` |
+| `document_analysis` | то же |
+| `image_gen` | `generate_image`, `upscale_images`, `get_gallery` (без `img2img`) |
+| `img2img` | `img2img`, `upscale_images`, `get_gallery` (без `generate_image`) |
+
+Координатор на Default/DOC **не** получает `generate_image` / `img2img` — только делегирует через `spawn_subagent`. Взаимное исключение txt2img↔img2img сохраняется только на соответствующих вкладках.
+
 Координатор (depth=0) сохраняет tools пресета **и** получает `spawn_subagent`. Системный промпт требует делегировать многошаговое/большое. Страховка: tool-результат координатору длиннее `MAX_COORDINATOR_TOOL_RESULT_CHARS` (8000) усекается с пометкой (полный текст остаётся у вложения/run).
 
-**Rationale**: Обратная совместимость «нарисуй закат» + FR-016. Новый поисковый SaaS не обязателен (US6).
+**Rationale**: На Default «нарисуй …» должно доходить до SD через image-worker, даже если у координатора нет SD-gen. Пересечение `IMAGE_TOOLS ∩ parent` оставляло worker без `generate_image`. Новый поисковый SaaS не обязателен (US6).
 
 **Alternatives considered**:
 - Забрать SD-tools у координатора сразу — ломает текущие пресеты, если spawn сбойнет.
 - Одна роль `general` со всеми tools — worker снова тащит лишние схемы в контекст.
+- Слепое пересечение с tools родителя — ломает Default/DOC (нет SD-gen у координатора → нет генерации у worker).
 
 ## 8. Сеть и SSRF
 

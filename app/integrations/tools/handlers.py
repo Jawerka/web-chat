@@ -4,9 +4,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from app.integrations.sd_tools import generate_image, get_gallery, upscale_images
+from app.integrations.sd_tools import generate_image, get_gallery_async, upscale_images
 from app.integrations.tools.registry import ToolRegistry
-from app.services.job_queue import JobCancelled, ShutdownInProgress, heavy_job_queue
 
 if TYPE_CHECKING:
     from app.integrations.tool_executor import ToolExecutor, ToolResult
@@ -29,24 +28,13 @@ async def handle_get_gallery(executor: ToolExecutor, args: dict[str, Any]) -> To
 
     await executor._emit_tool_progress("get_gallery")
     try:
+        # На main loop: без heavy_job_queue и без asyncio.run (asyncpg loop binding).
         text = await executor._with_tool_timeout(
             "get_gallery",
-            heavy_job_queue.run_sync(
-                get_gallery,
-                limit=int(args.get("limit") or 20),
-                cancel_event=executor._cancel_event,
-                operation="get_gallery",
-            ),
+            get_gallery_async(limit=int(args.get("limit") or 20)),
         )
     except TimeoutError:
         return executor._tool_timeout_result("get_gallery")
-    except ShutdownInProgress:
-        return ToolResult(
-            content="Сервер завершает работу — запрос прерван.",
-            image_urls=[],
-        )
-    except JobCancelled:
-        return ToolResult(content="Генерация отменена", image_urls=[])
     return ToolResult(content=text, image_urls=[])
 
 

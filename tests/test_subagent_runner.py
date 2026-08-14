@@ -90,7 +90,7 @@ async def test_runner_fresh_messages_and_persists_run(
 
 def test_image_role_txt2img_preset_excludes_img2img() -> None:
     from app.integrations.tool_definitions import PRESET_TOOL_NAMES
-    from app.services.agent.subagent.roles import get_role_profile
+    from app.services.agent.subagent.roles import IMAGE_TOOLS, get_role_profile
 
     profile = get_role_profile(
         "image",
@@ -100,11 +100,12 @@ def test_image_role_txt2img_preset_excludes_img2img() -> None:
     assert "upscale_images" in profile.tool_names
     assert "get_gallery" in profile.tool_names
     assert "img2img" not in profile.tool_names
+    assert set(profile.tool_names) == set(IMAGE_TOOLS) - {"img2img"}
 
 
 def test_image_role_img2img_preset_excludes_txt2img() -> None:
     from app.integrations.tool_definitions import PRESET_TOOL_NAMES
-    from app.services.agent.subagent.roles import get_role_profile
+    from app.services.agent.subagent.roles import IMAGE_TOOLS, get_role_profile
 
     profile = get_role_profile(
         "image",
@@ -113,7 +114,30 @@ def test_image_role_img2img_preset_excludes_txt2img() -> None:
     assert "img2img" in profile.tool_names
     assert "upscale_images" in profile.tool_names
     assert "generate_image" not in profile.tool_names
-    assert "get_gallery" not in profile.tool_names
+    assert "get_gallery" in profile.tool_names
+    assert set(profile.tool_names) == set(IMAGE_TOOLS) - {"generate_image"}
+
+
+def test_image_role_default_preset_full_image_tools() -> None:
+    from app.integrations.tool_definitions import PRESET_TOOL_NAMES
+    from app.services.agent.subagent.roles import IMAGE_TOOLS, get_role_profile
+
+    profile = get_role_profile(
+        "image",
+        parent_tool_names=PRESET_TOOL_NAMES["default"],
+    )
+    assert profile.tool_names == IMAGE_TOOLS
+
+
+def test_image_role_document_analysis_preset_full_image_tools() -> None:
+    from app.integrations.tool_definitions import PRESET_TOOL_NAMES
+    from app.services.agent.subagent.roles import IMAGE_TOOLS, get_role_profile
+
+    profile = get_role_profile(
+        "image",
+        parent_tool_names=PRESET_TOOL_NAMES["document_analysis"],
+    )
+    assert profile.tool_names == IMAGE_TOOLS
 
 
 def _image_asset() -> tuple[str, str]:
@@ -203,6 +227,50 @@ async def test_image_role_tools_follow_conversation_preset(
 
 
 @pytest.mark.asyncio
+async def test_image_role_default_preset_has_generate_image(
+    client,
+    test_conv_title: str,
+) -> None:
+    """Default coordinator has no SD-gen; image-worker still gets full IMAGE_TOOLS."""
+    conv = await api_create_conversation(
+        client,
+        test_conv_title,
+        preset_slug="default",
+    )
+    conv_id = uuid.UUID(conv["id"])
+    async with db_session.async_session_factory() as session:
+        user_msg = await MessageRepository(session).create(
+            conversation_id=conv_id,
+            role=MessageRole.USER,
+            content_text="Нарисуй Rainbow Dash",
+        )
+        await session.commit()
+        user_id = user_msg.id
+
+    captured: dict = {}
+
+    async def _complete(messages, **kwargs):
+        captured["tools"] = kwargs.get("tools")
+        return LLMCompletion(content="ok", tool_calls=[], finish_reason="stop")
+
+    mock_llm = MagicMock()
+    mock_llm.parse_tool_arguments = MagicMock(return_value={})
+    mock_llm.complete = AsyncMock(side_effect=_complete)
+    mock_llm.resolve_model = AsyncMock(return_value="test-model")
+
+    fold = await SubagentRunner(llm=mock_llm).run(
+        conversation_id=conv_id,
+        source_user_message_id=user_id,
+        parent_depth=0,
+        role="image",
+        task="Draw Rainbow Dash",
+    )
+    assert fold["status"] == "succeeded"
+    names = {t["function"]["name"] for t in captured["tools"] or []}
+    assert names >= {"generate_image", "img2img", "upscale_images", "get_gallery"}
+
+
+@pytest.mark.asyncio
 async def test_image_role_img2img_preset_conversation(
     client,
     test_conv_title: str,
@@ -244,6 +312,7 @@ async def test_image_role_img2img_preset_conversation(
     names = {t["function"]["name"] for t in captured["tools"] or []}
     assert "img2img" in names
     assert "generate_image" not in names
+    assert "get_gallery" in names
 
 
 @pytest.mark.asyncio

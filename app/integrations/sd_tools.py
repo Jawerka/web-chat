@@ -712,27 +712,8 @@ def upscale_images(
     return "\n".join(lines)
 
 
-def get_gallery(limit: int = 20) -> str:
-    """Список изображений: MediaAsset в БД + локальные файлы в data/generated/."""
-    import asyncio
-    import concurrent.futures
-
-    from app.db.session import async_session_factory
-    from app.services.gallery_service import list_gallery_images
-
-    cap = max(1, min(100, int(limit)))
-
-    async def _fetch() -> list:
-        async with async_session_factory() as session:
-            return await list_gallery_images(session, limit=cap)
-
-    def _run_in_isolated_thread() -> list:
-        """Отдельный поток + asyncio.run (P4.7): без nested loop в caller."""
-        return asyncio.run(_fetch())
-
-    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-        items = pool.submit(_run_in_isolated_thread).result(timeout=120)
-
+def format_gallery_list(items: list) -> str:
+    """Текстовый ответ get_gallery из уже загруженных GalleryItem."""
     if not items:
         return "Галерея пуста."
 
@@ -742,6 +723,41 @@ def get_gallery(limit: int = 20) -> str:
         lines.append(f"  - {item.filename} ({item.size_kb} KB, {src})")
         lines.append(f"    URL: {item.url}")
     return "\n".join(lines)
+
+
+def gallery_limit_cap(limit: int = 20) -> int:
+    """Ограничить limit для get_gallery (1..100)."""
+    return max(1, min(100, int(limit)))
+
+
+async def get_gallery_async(limit: int = 20) -> str:
+    """Список изображений на текущем event loop (чат / MCP async path)."""
+    from app.db.session import async_session_factory
+    from app.services.gallery_service import list_gallery_images
+
+    cap = gallery_limit_cap(limit)
+    async with async_session_factory() as session:
+        items = await list_gallery_images(session, limit=cap)
+    return format_gallery_list(items)
+
+
+def get_gallery(limit: int = 20) -> str:
+    """
+    Sync-обёртка для MCP/CLI, когда нет активного event loop.
+
+    Внутри running loop вызывайте get_gallery_async / handle_get_gallery —
+    иначе shared async engine (asyncpg) упадёт на чужом loop.
+    """
+    import asyncio
+
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(get_gallery_async(limit))
+    raise RuntimeError(
+        "get_gallery() cannot run inside an active event loop; "
+        "use get_gallery_async() or handle_get_gallery"
+    )
 
 
 def register_sd_tools(mcp: FastMCP) -> None:
@@ -849,4 +865,17 @@ def register_sd_tools(mcp: FastMCP) -> None:
     @mcp.tool()
     def get_gallery_tool(limit: int = 20) -> str:
         """Список последних сгенерированных изображений."""
-        return get_gallery(limit=limit)
+        import asyncio
+
+        from app.integrations.tool_executor import ToolExecutor
+        from app.integrations.tools.handlers import handle_get_gallery
+
+        async def _run() -> str:
+            executor = ToolExecutor(
+                cancel_event=asyncio.Event(),
+                subagent_depth=0,
+            )
+            result = await handle_get_gallery(executor, {"limit": int(limit)})
+            return result.content
+
+        return asyncio.run(_run())
