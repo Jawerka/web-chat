@@ -61,7 +61,13 @@
   }
 
   function isBusy(app) {
-    return Boolean(app.streaming || app._generationResumeActive || app._preloadingModels);
+    return Boolean(
+      app._sendInFlight
+      || app.streaming
+      || app._generationResumeActive
+      || app._preloadingModels
+      || app.currentConv?.in_progress,
+    );
   }
 
   function syncSendState(app) {

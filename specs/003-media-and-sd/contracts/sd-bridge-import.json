@@ -1,0 +1,9 @@
+{
+  "title": "Импорт из галереи в SD WebUI",
+  "description": "POST /api/sd-bridge/import. Имена полей английские.",
+  "type": "object",
+  "properties": {
+    "asset_id": { "type": "string", "description": "UUID MediaAsset" },
+    "target": { "type": "string", "description": "img2img tab / queue на стороне SD extension" }
+  }
+}

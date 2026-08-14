@@ -10,11 +10,12 @@ import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from app.services.turn_realtime import turn_realtime
 from app.config import settings
 from app.db.models import MessageRole
 from app.db.repositories import ConversationRepository, MessageRepository
+from app.services.agent.subagent.status import public_subagent_item, title_for_role
 from app.services.turn_db import open_turn_session
+from app.services.turn_realtime import turn_realtime
 from app.services.turn_status import STREAMING, TOOL_RUNNING, patch_active_turn_phase
 
 logger = logging.getLogger(__name__)
@@ -61,6 +62,145 @@ class AssistantStreamDraft:
     def _content_json(self) -> dict[str, Any]:
         return dict(self._json_cache)
 
+    def _subagent_persist_fields(self) -> dict[str, Any]:
+        """Поля субагентов для патчей, которые иначе затирают снимок."""
+        cj = self._content_json()
+        fields: dict[str, Any] = {
+            "active_subagents": [
+                dict(x)
+                for x in (cj.get("active_subagents") or [])
+                if isinstance(x, dict)
+            ],
+        }
+        raw_subagents = cj.get("subagents")
+        if raw_subagents is not None:
+            fields["subagents"] = [
+                dict(x) for x in raw_subagents if isinstance(x, dict)
+            ]
+        return fields
+
+    def terminal_subagents_items(self) -> list[dict[str, Any]]:
+        """Копия терминального снимка ``content_json.subagents`` (без мутации)."""
+        return [
+            dict(x)
+            for x in (self._content_json().get("subagents") or [])
+            if isinstance(x, dict) and x.get("id")
+        ]
+
+    async def take_terminal_subagents_snapshot(self) -> list[dict[str, Any]]:
+        """Вернуть терминальный снимок и очистить ``active_subagents`` перед finalize."""
+        snapshot = self.terminal_subagents_items()
+        if self._draft_id is not None and not self._is_discarded:
+            await self._update_content_json({"active_subagents": []})
+        else:
+            merged = self._content_json()
+            merged["active_subagents"] = []
+            self._json_cache = merged
+        return snapshot
+
+    def bind_subagent_emit(self, emit: EventEmitter) -> EventEmitter:
+        """Обернуть emit: subagent_* ещё пишутся в content_json.active_subagents."""
+
+        async def wrapped(event_type: str, payload: dict[str, Any]) -> None:
+            await emit(event_type, payload)
+            await self.apply_subagent_event(event_type, payload)
+
+        return wrapped
+
+    async def apply_subagent_event(
+        self,
+        event_type: str,
+        payload: dict[str, Any],
+    ) -> None:
+        """Обновить active_subagents / subagents черновика для F5 (без пузырей worker)."""
+        if event_type not in {"subagent_start", "subagent_progress", "subagent_done"}:
+            return
+        try:
+            await self._ensure_message()
+            items = [
+                dict(x)
+                for x in (self._content_json().get("active_subagents") or [])
+                if isinstance(x, dict)
+            ]
+            run_id = str(payload.get("id") or "")
+            if not run_id:
+                return
+            patch: dict[str, Any]
+            if event_type == "subagent_start":
+                role = str(payload.get("role") or "general")
+                entry = {
+                    "id": run_id,
+                    "role": role,
+                    "status": "running",
+                    "title": str(payload.get("title") or title_for_role(role)),
+                }
+                if payload.get("depth") is not None:
+                    entry["depth"] = payload.get("depth")
+                items = [x for x in items if str(x.get("id")) != run_id]
+                items.append(entry)
+                patch = {"active_subagents": items}
+            elif event_type == "subagent_progress":
+                updated = False
+                for item in items:
+                    if str(item.get("id")) != run_id:
+                        continue
+                    if payload.get("stage"):
+                        item["stage"] = payload.get("stage")
+                    if payload.get("detail"):
+                        item["detail"] = payload.get("detail")
+                    item["status"] = item.get("status") or "running"
+                    updated = True
+                    break
+                if not updated:
+                    return
+                patch = {"active_subagents": items}
+            else:
+                prior = next(
+                    (x for x in items if str(x.get("id")) == run_id),
+                    None,
+                )
+                items = [x for x in items if str(x.get("id")) != run_id]
+                role = str(
+                    (prior or {}).get("role")
+                    or payload.get("role")
+                    or "general"
+                )
+                prior_title = (prior or {}).get("title")
+                title = prior_title if isinstance(prior_title, str) else None
+                prior_depth = (prior or {}).get("depth")
+                depth = prior_depth if isinstance(prior_depth, int) else None
+                status = str(payload.get("status") or "succeeded")
+                summary = payload.get("summary")
+                if summary is not None:
+                    summary = str(summary)
+                terminal = public_subagent_item(
+                    run_id=run_id,
+                    role=role,
+                    status=status,
+                    depth=depth,
+                    title=title,
+                    summary=summary,
+                )
+                subagents = [
+                    dict(x)
+                    for x in (self._content_json().get("subagents") or [])
+                    if isinstance(x, dict)
+                ]
+                subagents = [x for x in subagents if str(x.get("id")) != run_id]
+                subagents.append(terminal)
+                patch = {
+                    "active_subagents": items,
+                    "subagents": subagents,
+                }
+            await self._update_content_json(patch)
+        except Exception:
+            logger.exception("AssistantStreamDraft: active_subagents update failed")
+
+    async def set_active_subagents(self, items: list[dict[str, Any]]) -> None:
+        """Записать снимок живых субагентов в content_json черновика."""
+        await self._ensure_message()
+        await self._update_content_json({"active_subagents": list(items)})
+
     async def _ensure_message(self) -> uuid.UUID:
         """Гарантировать черновик assistant в БД."""
         if self._draft_id is not None:
@@ -83,6 +223,7 @@ class AssistantStreamDraft:
                     "images": [],
                     "image_asset_ids": [],
                     "streaming": True,
+                    **self._subagent_persist_fields(),
                 },
                 turn_phase=STREAMING,
                 legacy_phase="text",
@@ -149,7 +290,7 @@ class AssistantStreamDraft:
         elif self._content_json().get("phase") == "tool":
             await self._update_content_json(
                 patch_active_turn_phase(
-                    {"active_tool": None},
+                    {"active_tool": None, **self._subagent_persist_fields()},
                     turn_phase=STREAMING,
                     legacy_phase="text",
                 ),
@@ -207,6 +348,7 @@ class AssistantStreamDraft:
                 "active_tool": active_tool,
                 "images": cj.get("images") or [],
                 "image_asset_ids": cj.get("image_asset_ids") or [],
+                **self._subagent_persist_fields(),
             },
             turn_phase=TOOL_RUNNING,
             legacy_phase="tool",

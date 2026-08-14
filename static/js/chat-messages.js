@@ -141,7 +141,136 @@
       </div>
       <span class="message-status-percent" aria-hidden="true"></span>
     </div>
+    <ul class="message-subagents hidden" aria-label="Субагенты"></ul>
   </div>`;
+
+  const SUBAGENT_ROLE_LABELS = {
+    image: 'изображение',
+    document: 'документ',
+    web: 'сеть',
+    general: 'субагент',
+  };
+  const SUBAGENT_STAGE_LABELS = {
+    llm: 'модель',
+    tool: 'инструмент',
+    fold: 'свёртка',
+  };
+  const SUBAGENT_LIVE_STATUSES = new Set(['queued', 'running']);
+  const SUBAGENT_STATUS_LABELS = {
+    queued: 'идёт',
+    running: 'идёт',
+    succeeded: 'готово',
+    failed: 'ошибка',
+    cancelled: 'отмена',
+    rejected: 'отклонён',
+  };
+
+  function formatSubagentStatusLabel(item) {
+    const status = String(item?.status || '').trim();
+    if (SUBAGENT_LIVE_STATUSES.has(status)) return 'идёт';
+    return SUBAGENT_STATUS_LABELS[status] || '';
+  }
+
+  function formatSubagentLine(item, opts = {}) {
+    const includeSummary = opts.includeSummary !== false;
+    const role = SUBAGENT_ROLE_LABELS[item.role] || item.role || 'субагент';
+    const title = String(item.title || '').trim();
+    const stage = SUBAGENT_STAGE_LABELS[item.stage] || item.stage || '';
+    const detail = String(item.detail || '').trim();
+    const summary = String(item.summary || '').trim();
+    const parts = [role];
+    if (title) parts.push(title);
+    if (stage) parts.push(stage);
+    else if (detail) parts.push(detail);
+    else if (includeSummary && summary) parts.push(summary);
+    const statusLabel = formatSubagentStatusLabel(item);
+    if (statusLabel) parts.push(statusLabel);
+    return parts.join(' · ');
+  }
+
+  function renderSubagentStatus(statusEl, subagents) {
+    if (!statusEl) return;
+    let list = statusEl.querySelector('.message-subagents');
+    if (!list) {
+      list = document.createElement('ul');
+      list.className = 'message-subagents hidden';
+      list.setAttribute('aria-label', 'Субагенты');
+      statusEl.appendChild(list);
+    }
+    const items = Array.isArray(subagents)
+      ? subagents.filter((s) => s && s.id)
+      : [];
+    list.replaceChildren();
+    if (!items.length) {
+      list.classList.add('hidden');
+      return;
+    }
+    items.forEach((s) => {
+      const li = document.createElement('li');
+      li.className = 'message-subagent';
+      const status = String(s.status || '').trim();
+      li.dataset.subagentId = String(s.id);
+      if (status) {
+        li.dataset.status = status;
+        li.classList.add(`is-${status}`);
+      }
+      const summary = String(s.summary || '').trim();
+      const isLive = SUBAGENT_LIVE_STATUSES.has(status);
+      if (!isLive && summary) {
+        const details = document.createElement('details');
+        details.className = 'message-subagent-details';
+        const sumEl = document.createElement('summary');
+        sumEl.className = 'message-subagent-line';
+        sumEl.textContent = formatSubagentLine(s, { includeSummary: false });
+        const body = document.createElement('div');
+        body.className = 'message-subagent-body';
+        body.textContent = summary;
+        details.appendChild(sumEl);
+        details.appendChild(body);
+        li.appendChild(details);
+      } else {
+        li.textContent = formatSubagentLine(s);
+      }
+      list.appendChild(li);
+    });
+    list.classList.remove('hidden');
+    statusEl.classList.remove('hidden');
+  }
+
+  function historySubagentItems(contentJson) {
+    const raw = contentJson && Array.isArray(contentJson.subagents)
+      ? contentJson.subagents
+      : [];
+    return raw.filter((s) => s && s.id);
+  }
+
+  function attachHistorySubagentBadge(el, contentJson) {
+    if (!el) return;
+    const items = historySubagentItems(contentJson);
+    const existingStatus = el.querySelector('.message-status');
+    if (!items.length) {
+      if (existingStatus && !existingStatus.querySelector('.message-status-pill')) {
+        existingStatus.remove();
+      } else if (existingStatus) {
+        renderSubagentStatus(existingStatus, []);
+        const list = existingStatus.querySelector('.message-subagents');
+        if (!list || list.classList.contains('hidden')) {
+          existingStatus.classList.add('hidden');
+        }
+      }
+      return;
+    }
+    let statusEl = existingStatus;
+    if (!statusEl) {
+      statusEl = document.createElement('div');
+      statusEl.className = 'message-status';
+      statusEl.setAttribute('role', 'status');
+      el.appendChild(statusEl);
+    }
+    const pill = statusEl.querySelector('.message-status-pill');
+    if (pill) pill.classList.add('hidden');
+    renderSubagentStatus(statusEl, items);
+  }
 
   async function load(app, opts = {}) {
     // Perf: при лагах на 80–100+ сообщениях — замер DevTools Performance;
@@ -283,12 +412,28 @@
       || (activeStreamingId && m.id === activeStreamingId);
     if (m.role === 'assistant' && isStreamingDraft) {
       if (activeStreamingId && m.id !== activeStreamingId) {
-        return buildAssistantRow(app, m.content_text || '', urls, m.id, ragHits, reasoning);
+        return buildAssistantRow(
+          app,
+          m.content_text || '',
+          urls,
+          m.id,
+          ragHits,
+          reasoning,
+          m.content_json,
+        );
       }
       return buildAssistantDraftRow(app, m, urls);
     }
     if (m.role === 'assistant') {
-      return buildAssistantRow(app, m.content_text || '', urls, m.id, ragHits, reasoning);
+      return buildAssistantRow(
+        app,
+        m.content_text || '',
+        urls,
+        m.id,
+        ragHits,
+        reasoning,
+        m.content_json,
+      );
     }
     const fallback = document.createElement('div');
     fallback.className = 'message-row';
@@ -550,7 +695,11 @@
   function wrapMessage(app, role, messageEl, messageId) {
     const row = document.createElement('div');
     row.className = `message-row ${role}`;
-    if (messageId) row.dataset.messageId = messageId;
+    if (messageId) {
+      row.dataset.messageId = messageId;
+    } else if (role === 'user') {
+      row.dataset.pendingSend = '1';
+    }
     const content = document.createElement('div');
     content.className = 'message-content';
     content.appendChild(messageEl);
@@ -589,7 +738,15 @@
     app._scheduleScrollToBottom(true);
   }
 
-  function buildAssistantRow(app, text, imageUrls, messageId = null, ragHits = null, reasoning = null) {
+  function buildAssistantRow(
+    app,
+    text,
+    imageUrls,
+    messageId = null,
+    ragHits = null,
+    reasoning = null,
+    contentJson = null,
+  ) {
     const el = document.createElement('div');
     el.className = 'chat-message assistant';
     el.dataset.rawContent = text || '';
@@ -610,6 +767,7 @@
       for (const url of urls) grid.appendChild(createImage(app, url, { scrollOnLoad: false }));
       el.appendChild(grid);
     }
+    attachHistorySubagentBadge(el, contentJson);
     const ragBlock = WebChatMessageBlocks.buildMessageRagSources(ragHits);
     if (ragBlock) el.appendChild(ragBlock);
     syncAssistantLayoutClasses(app, el);
@@ -940,36 +1098,43 @@
   }
 
   async function runRegenerate(app, messageId) {
-    if (app.streaming || !app.socket || app._preloadingModels) return;
+    if (app.streaming || app._sendInFlight || !app.socket || app._preloadingModels) return;
     const row = findRow(app, messageId);
     if (!row) return;
 
-    if (!(await WebChatPreloadModels.ensureBeforeSend(app))) {
-      return;
-    }
-
-    if (typeof app._ensureSocketReady === 'function' && !(await app._ensureSocketReady(25000))) {
-      app.showError?.('Не удалось подключиться к серверу после загрузки моделей.', 5000, { showRetry: true });
-      return;
-    }
-
-    removeFollowingRows(app, row, false);
-
-    const llmTextOverride = llmTextForRegenerate(app, row);
-
-    app.log?.info('msg', `Перегенерация user ${messageId}`);
-    app._regenerating = true;
-    app.startStreaming();
+    app._sendInFlight = true;
+    WebChatComposer.syncSendState(app);
     try {
-      app.socket.sendRegenerate(
-        messageId,
-        app.getWsIntegrationPayload(),
-        llmTextOverride,
-      );
-    } catch (err) {
-      app.showError(err.message);
-      app.endStreaming();
-      app._regenerating = false;
+      if (!(await WebChatPreloadModels.ensureBeforeSend(app))) {
+        return;
+      }
+
+      if (typeof app._ensureSocketReady === 'function' && !(await app._ensureSocketReady(25000))) {
+        app.showError?.('Не удалось подключиться к серверу после загрузки моделей.', 5000, { showRetry: true });
+        return;
+      }
+
+      removeFollowingRows(app, row, false);
+
+      const llmTextOverride = llmTextForRegenerate(app, row);
+
+      app.log?.info('msg', `Перегенерация user ${messageId}`);
+      app._regenerating = true;
+      app.startStreaming();
+      try {
+        app.socket.sendRegenerate(
+          messageId,
+          app.getWsIntegrationPayload(),
+          llmTextOverride,
+        );
+      } catch (err) {
+        app.showError(err.message);
+        app.endStreaming();
+        app._regenerating = false;
+      }
+    } finally {
+      app._sendInFlight = false;
+      WebChatComposer.syncSendState(app);
     }
   }
 
@@ -1235,6 +1400,8 @@
     fillAssistantBubble,
     ensureAssistantStreamShell,
     syncAssistantLayoutClasses,
+    renderSubagentStatus,
+    attachHistorySubagentBadge,
     buildAssistantDraftRow,
     appendAssistantDraftRow,
     buildUserRow,

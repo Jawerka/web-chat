@@ -37,10 +37,18 @@ class TurnContext:
     tool_state: ConversationToolState = field(default_factory=ConversationToolState)
     consecutive_tool_skips: int = 0
     stream_draft: AssistantStreamDraft | None = None
+    subagent_depth: int = 0
+    subagent_run_id: uuid.UUID | None = None
+    subagent_slot: asyncio.Semaphore | None = None
 
     def __post_init__(self) -> None:
         if self.stream_draft is None:
             self.stream_draft = AssistantStreamDraft(self.conversation_id, self.emit)
+        self.emit = self.stream_draft.bind_subagent_emit(self.emit)
+        if self.subagent_slot is None:
+            from app.services.agent.subagent.limits import make_subagent_slot
+
+            self.subagent_slot = make_subagent_slot()
 
     @property
     def existing_message_id(self) -> uuid.UUID | None:

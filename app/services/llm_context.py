@@ -18,6 +18,7 @@ from app.db.repositories import (
     PresetRepository,
     PromptMacroRepository,
 )
+from app.integrations.sd_recipe import append_live_sd_system_suffix
 from app.integrations.tool_definitions import tools_for_preset_slug
 from app.services.macro_search_service import apply_macro_context_to_system
 from app.services.message_builder import (
@@ -39,6 +40,7 @@ async def build_conversation_llm_context(
     macro_context: str | None = None,
     max_messages: int | None = None,
     semantic_query: str | None = None,
+    sd_webui_url: str | None = None,
 ) -> dict[str, Any]:
     """
     Восстановить контекст, который уйдёт в LLM при следующем ходе.
@@ -70,6 +72,7 @@ async def build_conversation_llm_context(
         user_text=semantic_query or "",
         all_macros=all_macros,
     )
+    system_prompt = append_live_sd_system_suffix(system_prompt, sd_webui_url)
 
     cap = max_messages or settings.max_history_messages
     t0 = time.perf_counter()
@@ -98,6 +101,11 @@ async def build_conversation_llm_context(
         "max_history_messages": cap,
         "messages_in_context": len(history),
         "truncated": len(history) >= cap,
-        "tools_available": bool(tools_for_preset_slug(preset.slug if preset else None)),
+        "tools_available": bool(
+            tools_for_preset_slug(
+                preset.slug if preset else None,
+                sd_webui_url=sd_webui_url,
+            )
+        ),
         "messages": llm_messages,
     }

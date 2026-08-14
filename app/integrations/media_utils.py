@@ -183,6 +183,7 @@ def make_thumbnail(
         webp = encode_webp_thumbnail(src.read_bytes(), max_px=px, quality=q)
         if not webp:
             return None
+        GENERATED_THUMB_ROOT.mkdir(parents=True, exist_ok=True)
         dst.write_bytes(webp)
         logger.info("Создана миниатюра: %s", thumb_name)
         return thumb_name

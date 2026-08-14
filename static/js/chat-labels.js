@@ -25,6 +25,7 @@ const TOOL_USER_LABELS = {
   upscale_images: 'Увеличение изображения…',
   extract_text: 'Чтение документа…',
   get_gallery: 'Поиск в галерее…',
+  spawn_subagent: 'Запуск субагента…',
 };
 
 window.PROGRESS_STAGE_LABELS = PROGRESS_STAGE_LABELS;

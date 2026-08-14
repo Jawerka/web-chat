@@ -10,11 +10,6 @@ from fastapi import APIRouter, HTTPException, Query, status
 from pydantic import BaseModel
 
 from app.config import settings
-from app.public_url import (
-    public_base_url_lan,
-    public_base_url_vpn,
-    resolve_public_base_url,
-)
 from app.integrations.llm_client import LLMClient, LLMError
 from app.integrations.runtime_config import parse_optional_url
 from app.integrations.sd_warmup import (
@@ -22,6 +17,11 @@ from app.integrations.sd_warmup import (
     invalidate_sd_ready_cache,
     run_sd_warmup_load,
     sd_ready_cached,
+)
+from app.public_url import (
+    public_base_url_lan,
+    public_base_url_vpn,
+    resolve_public_base_url,
 )
 from app.security.trusted_internal import (
     register_integration_urls,
@@ -300,7 +300,9 @@ async def set_sd_model(body: SdModelSelectIn) -> dict:
     """
     Применить SD checkpoint на стороне WebUI.
 
-    Дополнительно можно загрузить checkpoint в VRAM (reload-checkpoint).
+    При warmup=true: classic — options + reload-checkpoint; Neo — options и
+    готовность по непустому selected (reload-checkpoint не обязателен).
+    HTTP 502 — только если options/сеть недоступны, не из‑за отсутствия reload.
     """
     title = body.title.strip()
     if not title:
@@ -339,12 +341,19 @@ async def set_sd_model(body: SdModelSelectIn) -> dict:
 @router.get("/sd-ready", response_model=SdReadyOut)
 async def get_sd_ready(
     sd_webui_url: str | None = Query(None, max_length=512),
-    probe: bool = Query(False, description="Загрузить checkpoint (reload), не только кэш"),
+    probe: bool = Query(
+        False,
+        description=(
+            "Прогреть checkpoint (classic: reload-checkpoint; Neo: options/selected), "
+            "не только кэш"
+        ),
+    ),
 ) -> SdReadyOut:
     """
     Готов ли SD checkpoint в VRAM.
 
-    /sd-models может отвечать OK при выгруженной модели; probe=true вызывает reload-checkpoint.
+    /sd-models может отвечать OK при выгруженной модели.
+    probe=true: classic — reload-checkpoint; Neo — без reload (достаточно selected).
     """
     base = (parse_optional_url(sd_webui_url) or settings.sd_webui_url).rstrip("/")
     auth = _sd_auth()
@@ -381,7 +390,12 @@ async def get_sd_ready(
 
 @router.post("/sd-warmup")
 async def warmup_sd(body: SdWarmupIn) -> dict:
-    """Применить checkpoint и загрузить его в VRAM (reload-checkpoint)."""
+    """
+    Применить checkpoint и прогреть VRAM.
+
+    Classic: options + reload-checkpoint. Neo: options; reload не обязателен.
+    HTTP 502 — только при недоступных options/сети, не из‑за 404 reload.
+    """
     base = (parse_optional_url(body.sd_webui_url) or settings.sd_webui_url).rstrip("/")
     auth = _sd_auth()
     timeout = max(30.0, float(settings.request_timeout))
@@ -420,6 +434,15 @@ async def warmup_sd(body: SdWarmupIn) -> dict:
             ) from exc
 
     return {"ok": True, "selected": title}
+
+
+# Алиас для скриптов/quickstart: POST /api/sd-warmup → тот же handler
+sd_warmup_alias_router = APIRouter(tags=["config"])
+sd_warmup_alias_router.add_api_route(
+    "/sd-warmup",
+    warmup_sd,
+    methods=["POST"],
+)
 
 
 @router.post("/llm-warmup")

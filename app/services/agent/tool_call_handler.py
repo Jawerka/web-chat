@@ -22,6 +22,9 @@ from app.services.user_progress import is_sd_tool
 
 logger = logging.getLogger(__name__)
 
+# Process-wide: one SD generate at a time. Nested spawn MUST acquire this
+# same object (SubagentRunner._execute_worker_tools) — a second Semaphore(1)
+# would bypass FR-018 / T027.
 _SD_TOOL_SEMAPHORE = asyncio.Semaphore(1)
 
 ANTI_LOOP_SKIP_MSG = "Вызов инструмента пропущен: лимит повторов в этом ходе."
@@ -101,6 +104,10 @@ async def apply_tool_result_to_ctx(
     stream_draft = ctx.stream_draft
     assert stream_draft is not None
     result_content = result.content
+    if ctx.subagent_depth == 0:
+        from app.services.agent.subagent.folding import cap_coordinator_tool_result
+
+        result_content = cap_coordinator_tool_result(result_content)
     collect_tool_images(
         result,
         ctx.all_image_urls,

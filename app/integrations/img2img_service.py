@@ -22,7 +22,8 @@ from app.integrations.sd_batch import SD_BATCH_SIZE
 
 logger = logging.getLogger(__name__)
 
-# SD WebUI resize_mode: 0 Just resize, 1 Crop and resize, 2 Resize and fill, 3 Just resize (latent upscale)
+# SD WebUI resize_mode: 0 Just resize, 1 Crop and resize, 2 Resize and fill,
+# 3 Just resize (latent upscale)
 RESIZE_MODE_LABELS: dict[int, str] = {
     0: "just_resize",
     1: "crop_and_resize",
@@ -69,6 +70,8 @@ class Img2ImgRequest:
     tiling: bool = False
     resize_mode: int = 0
     description: str = ""
+    shift: float | None = None
+    clip_skip: int | None = None
 
 
 def prepare_init_image(
@@ -166,7 +169,9 @@ def validate_img2img_request(req: Img2ImgRequest) -> None:
         raise ValueError("denoising_strength должен быть от 0.0 до 1.0")
     if req.resize_mode not in RESIZE_MODE_LABELS:
         raise ValueError(
-            f"resize_mode должен быть 0–3 ({', '.join(f'{k}={v}' for k, v in RESIZE_MODE_LABELS.items())})"
+            "resize_mode должен быть 0–3 ("
+            + ", ".join(f"{k}={v}" for k, v in RESIZE_MODE_LABELS.items())
+            + ")"
         )
 
     if req.width > 0:
@@ -183,8 +188,8 @@ def build_img2img_payload(
     height: int,
     seed: int,
 ) -> dict[str, Any]:
-    """Собрать JSON для POST /sdapi/v1/img2img (Automatic1111 / Forge)."""
-    return {
+    """Собрать JSON для POST /sdapi/v1/img2img (Automatic1111 / Forge / Neo)."""
+    payload: dict[str, Any] = {
         "prompt": req.prompt,
         "negative_prompt": req.negative_prompt or settings.sd_negative_prompt,
         "steps": req.steps,
@@ -204,6 +209,13 @@ def build_img2img_payload(
         "send_images": True,
         "save_images": False,
     }
+    if req.shift is not None:
+        payload["distilled_cfg_scale"] = req.shift
+    if req.clip_skip:
+        payload["override_settings"] = {
+            "CLIP_stop_at_last_layers": req.clip_skip,
+        }
+    return payload
 
 
 def normalize_denoising_strengths(

@@ -40,7 +40,14 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["websocket"])
 
-_GEN_PUSH = frozenset({"tool_start", "tool_done", "done", "ack"})
+_GEN_PUSH = frozenset({
+    "tool_start",
+    "tool_done",
+    "done",
+    "ack",
+    "subagent_start",
+    "subagent_done",
+})
 
 
 def _make_turn_emit(conversation_id: uuid.UUID):

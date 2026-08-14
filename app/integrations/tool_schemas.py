@@ -15,13 +15,14 @@ class _ToolArgsBase(BaseModel):
 
 class GenerateImageArgs(_ToolArgsBase):
     prompt: str
-    negative_prompt: str = ""
+    negative_prompt: str | None = None
     width: int = 1024
     height: int = 1024
-    steps: int = 22
-    cfg_scale: float = 5.0
-    sampler_name: str = "Euler a"
-    scheduler: str = Field(default_factory=lambda: settings.sd_schedule_type)
+    steps: int | None = None
+    cfg_scale: float | None = None
+    sampler_name: str | None = None
+    scheduler: str | None = None
+    shift: float | None = None
     seed: int = Field(default_factory=lambda: settings.sd_seed)
     restore_faces: bool = False
     tiling: bool = False
@@ -33,13 +34,14 @@ class Img2ImgArgs(_ToolArgsBase):
     prompt: str
     init_image_url: str = ""
     attachment_id: str = ""
-    negative_prompt: str = ""
+    negative_prompt: str | None = None
     width: int = 0
     height: int = 0
-    steps: int = 22
-    cfg_scale: float = 5.0
-    sampler_name: str = "Euler a"
-    scheduler: str = Field(default_factory=lambda: settings.sd_schedule_type)
+    steps: int | None = None
+    cfg_scale: float | None = None
+    sampler_name: str | None = None
+    scheduler: str | None = None
+    shift: float | None = None
     seed: int = Field(default_factory=lambda: settings.sd_seed)
     denoising_strength: float = Field(default=0.54, ge=0.2, le=0.92)
     denoising_strengths: list[float] | None = None
@@ -68,12 +70,38 @@ class ExtractTextArgs(_ToolArgsBase):
     max_chars: int = Field(default=50000, ge=1)
 
 
+class SearchConversationDocumentsArgs(_ToolArgsBase):
+    query: str
+    top_k: int | None = Field(default=None, ge=1, le=10)
+
+
+class SpawnSubagentArgs(_ToolArgsBase):
+    role: str
+    task: str
+    brief: str | None = None
+    attachment_ids: list[str] = Field(default_factory=list)
+    image_urls: list[str] = Field(default_factory=list)
+    urls: list[str] = Field(default_factory=list)
+
+
+class FetchUrlArgs(_ToolArgsBase):
+    url: str
+
+
+class WebSearchArgs(_ToolArgsBase):
+    query: str
+
+
 _TOOL_SCHEMAS: dict[str, type[BaseModel]] = {
     "generate_image": GenerateImageArgs,
     "img2img": Img2ImgArgs,
     "upscale_images": UpscaleImagesArgs,
     "get_gallery": GetGalleryArgs,
     "extract_text": ExtractTextArgs,
+    "search_conversation_documents": SearchConversationDocumentsArgs,
+    "fetch_url": FetchUrlArgs,
+    "web_search": WebSearchArgs,
+    "spawn_subagent": SpawnSubagentArgs,
 }
 
 

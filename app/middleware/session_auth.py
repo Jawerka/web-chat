@@ -11,6 +11,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse, Response
 
 from app.config import settings
+from app.security.access import client_ip_from_request, is_loopback_ip
 from app.security.trusted_internal import is_trusted_internal_request
 from app.services.auth_service import session_user_id_from_request
 
@@ -28,6 +29,11 @@ _PUBLIC_EXACT = (
     "/api/config",
 )
 
+_SD_WARMUP_LOOPBACK_PATHS = frozenset({
+    "/api/sd-warmup",
+    "/api/config/sd-warmup",
+})
+
 
 def _is_public_path(path: str) -> bool:
     if path in _PUBLIC_EXACT:
@@ -38,6 +44,15 @@ def _is_public_path(path: str) -> bool:
 def _is_sd_bridge_token_fetch(request: Request) -> bool:
     """SD extension on .52: одноразовый token вместо cookie."""
     return request.method == "GET" and request.url.path.startswith("/api/sd-bridge/import/")
+
+
+def _is_loopback_sd_warmup(request: Request) -> bool:
+    """Прогрев SD с loopback без cookie (скрипты на этом хосте)."""
+    if request.method != "POST":
+        return False
+    if request.url.path not in _SD_WARMUP_LOOPBACK_PATHS:
+        return False
+    return is_loopback_ip(client_ip_from_request(request))
 
 
 class SessionAuthMiddleware(BaseHTTPMiddleware):
@@ -58,6 +73,9 @@ class SessionAuthMiddleware(BaseHTTPMiddleware):
             return await call_next(request)
 
         if session_user_id_from_request(request) is not None:
+            return await call_next(request)
+
+        if _is_loopback_sd_warmup(request):
             return await call_next(request)
 
         if path.startswith("/api/") or path.startswith("/media/"):

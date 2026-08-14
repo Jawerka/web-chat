@@ -1,0 +1,93 @@
+{
+  "title": "Инструмент spawn_subagent",
+  "description": "Координатор или субагент запускает изолированного исполнителя. Имена полей — английские.",
+  "type": "object",
+  "properties": {
+    "name": {
+      "const": "spawn_subagent"
+    },
+    "parameters": {
+      "type": "object",
+      "required": ["role", "task"],
+      "properties": {
+        "role": {
+          "type": "string",
+          "enum": ["image", "document", "web", "general"],
+          "description": "Роль исполнителя"
+        },
+        "task": {
+          "type": "string",
+          "description": "Поручение: цель, ограничения, что вернуть"
+        },
+        "brief": {
+          "type": "string",
+          "description": "Короткий контекст, не вся история беседы"
+        },
+        "attachment_ids": {
+          "type": "array",
+          "items": { "type": "string", "format": "uuid" }
+        },
+        "image_urls": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "HTTP URL /media/asset/… для image-роли"
+        },
+        "urls": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "HTTP(S) страницы для web-роли"
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "required": ["status", "summary", "run_id", "role", "depth", "truncated"],
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": ["succeeded", "failed", "cancelled", "rejected"]
+        },
+        "summary": { "type": "string" },
+        "run_id": { "type": "string", "format": "uuid" },
+        "role": { "type": "string" },
+        "depth": { "type": "integer", "minimum": 1, "maximum": 2 },
+        "truncated": { "type": "boolean" },
+        "artifacts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": { "type": "string", "enum": ["image", "document", "url"] },
+              "url": { "type": "string" },
+              "asset_id": { "type": "string" },
+              "attachment_id": { "type": "string" }
+            }
+          }
+        },
+        "quotes": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "error": { "type": "string" }
+      },
+      "examples": [
+        {
+          "status": "succeeded",
+          "summary": "Сгенерировано 1 изображение по промпту sunset over sea.",
+          "run_id": "11111111-1111-1111-1111-111111111111",
+          "role": "image",
+          "depth": 1,
+          "truncated": false,
+          "artifacts": [
+            {
+              "kind": "image",
+              "url": "http://192.168.88.38:8090/media/asset/22222222-2222-2222-2222-222222222222",
+              "asset_id": "22222222-2222-2222-2222-222222222222"
+            }
+          ],
+          "quotes": []
+        }
+      ]
+    }
+  }
+}

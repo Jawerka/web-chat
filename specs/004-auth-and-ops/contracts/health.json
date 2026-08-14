@@ -1,0 +1,23 @@
+{
+  "title": "JSON health приложения",
+  "description": "GET /api/health. Имена полей английские.",
+  "type": "object",
+  "required": ["status"],
+  "properties": {
+    "status": { "type": "string", "examples": ["ok"] },
+    "llm": { "type": "string", "examples": ["ok"] },
+    "sd": { "type": "string", "examples": ["ok"] },
+    "timeouts_ok": { "type": "boolean" },
+    "services": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "status": { "type": "string" },
+          "detail": { "type": "string" }
+        }
+      }
+    }
+  }
+}

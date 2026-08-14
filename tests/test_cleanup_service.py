@@ -61,6 +61,15 @@ def test_run_filesystem_cleanup_counts(isolated_media_roots: Path) -> None:
     assert "upload_files" in stats
 
 
+def test_run_filesystem_cleanup_keeps_empty_thumbs(isolated_media_roots: Path) -> None:
+    """Пустой thumbs/ не сносится prune после очистки generated."""
+    thumbs = isolated_media_roots / "generated" / "thumbs"
+    assert thumbs.is_dir()
+    assert not any(thumbs.iterdir())
+    run_filesystem_cleanup()
+    assert thumbs.is_dir()
+
+
 @pytest.mark.asyncio
 async def test_cleanup_stale_attachments(
     client: AsyncClient,

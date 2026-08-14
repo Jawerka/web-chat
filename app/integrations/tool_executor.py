@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import json
 import logging
 import re
 import time
@@ -52,6 +53,7 @@ from app.services.user_progress import (
 
 ProgressEmit = Callable[[dict[str, Any]], Awaitable[None]]
 ImageEmit = Callable[[list[str], list[str] | None], Awaitable[None]]
+EventEmit = Callable[[str, dict[str, Any]], Awaitable[None]]
 
 logger = logging.getLogger(__name__)
 
@@ -86,8 +88,18 @@ class ToolExecutor:
         cancel_event: asyncio.Event | None = None,
         emit_progress: ProgressEmit | None = None,
         emit_image: ImageEmit | None = None,
+        emit: EventEmit | None = None,
+        tool_state: Any | None = None,
+        subagent_slot: asyncio.Semaphore | None = None,
+        subagent_depth: int = 0,
+        subagent_run_id: uuid.UUID | None = None,
+        subagent_role: str | None = None,
+        llm: Any | None = None,
+        parent_tool_names: tuple[str, ...] | list[str] | None = None,
     ) -> None:
         """Опциональная async-сессия БД (для оркестратора с открытой транзакцией)."""
+        from app.services.agent.subagent.limits import make_subagent_slot
+
         self._session = session
         self._conversation_id = conversation_id
         self._sd_webui_url = sd_webui_url
@@ -95,6 +107,18 @@ class ToolExecutor:
         self._cancel_event = cancel_event
         self._emit_progress = emit_progress
         self._emit_image = emit_image
+        self._emit = emit
+        self._tool_state = tool_state
+        self._subagent_slot = (
+            subagent_slot if subagent_slot is not None else make_subagent_slot()
+        )
+        self._subagent_depth = subagent_depth
+        self._subagent_run_id = subagent_run_id
+        self._subagent_role = subagent_role
+        self._llm = llm
+        self._parent_tool_names = (
+            tuple(parent_tool_names) if parent_tool_names is not None else None
+        )
         # Закреплённый init из user-сообщения на весь ход (несколько img2img подряд).
         self._pinned_user_init: tuple[bytes, str] | None = None
         from app.integrations.tools.handlers import build_tool_registry
@@ -163,6 +187,12 @@ class ToolExecutor:
             return
         if attachment.conversation_id != self._conversation_id:
             raise ValueError(f"Вложение {attachment.id} принадлежит другой беседе")
+
+    def _require_conversation_for_documents(self) -> uuid.UUID:
+        """Поиск документов — только при известной беседе хода."""
+        if self._conversation_id is None:
+            raise ValueError("Документы доступны только в контексте беседы")
+        return self._conversation_id
 
     def _assert_media_asset_scope(self, asset: MediaAsset) -> None:
         """MediaAsset доступен только в текущей беседе (или без привязки)."""
@@ -786,6 +816,71 @@ class ToolExecutor:
             await session.commit()
             return text
 
+    async def _search_conversation_documents(self, arguments: dict[str, Any]) -> str:
+        """RAG/keyword поиск по документам текущей беседы (без сырого extract)."""
+        from app.services.agent.subagent.folding import compact_document_search_hits
+        from app.services.document_rag_service import (
+            search_conversation_documents as rag_search,
+        )
+
+        try:
+            conversation_id = self._require_conversation_for_documents()
+        except ValueError as exc:
+            return json.dumps(
+                {"status": "rejected", "error": str(exc), "hits": []},
+                ensure_ascii=False,
+            )
+
+        query = str(arguments.get("query") or "").strip()
+        if not query:
+            return json.dumps({"hits": []}, ensure_ascii=False)
+
+        raw_k = arguments.get("top_k")
+        if raw_k is None:
+            top_k = int(settings.rag_search_top_k)
+        else:
+            top_k = max(1, min(10, int(raw_k)))
+
+        async def _run(session: AsyncSession) -> str:
+            hits = await rag_search(
+                session,
+                conversation_id,
+                query,
+                limit=top_k,
+            )
+            scoped: list[dict[str, Any]] = []
+            seen: set[str] = set()
+            att_repo = AttachmentRepository(session)
+            for hit in hits:
+                aid_raw = hit.get("attachment_id")
+                if not aid_raw:
+                    continue
+                aid_key = str(aid_raw)
+                if aid_key not in seen:
+                    try:
+                        aid = uuid.UUID(aid_key)
+                    except ValueError:
+                        continue
+                    attachment = await att_repo.get_by_id(aid)
+                    if attachment is None:
+                        continue
+                    self._assert_attachment_scope(attachment)
+                    seen.add(aid_key)
+                scoped.append(hit)
+            compact = compact_document_search_hits(scoped)
+            return json.dumps({"hits": compact}, ensure_ascii=False)
+
+        try:
+            if self._session is not None:
+                return await _run(self._session)
+            async with db_session.async_session_factory() as session:
+                return await _run(session)
+        except ValueError as exc:
+            return json.dumps(
+                {"status": "rejected", "error": str(exc), "hits": []},
+                ensure_ascii=False,
+            )
+
     @staticmethod
     def _parse_urls(tool_output: str) -> list[str]:
         """Извлечь URL картинок из текстового отчёта."""
@@ -795,3 +890,19 @@ class ToolExecutor:
             if url and url not in urls:
                 urls.append(url)
         return urls
+
+    def tool_result_from_subagent_fold(self, fold: dict[str, Any]) -> ToolResult:
+        """Свёртка spawn → tool-result родителя с URL картинок для ленты."""
+        from app.services.agent.subagent.folding import (
+            fold_to_parent_tool_content,
+            image_urls_from_artifacts,
+        )
+
+        urls, aids = image_urls_from_artifacts(fold.get("artifacts"))
+        return ToolResult(
+            content=fold_to_parent_tool_content(fold),
+            image_urls=urls,
+            image_asset_ids=aids or None,
+            # Worker already called emit_image when the parent callback exists.
+            images_streamed=self._emit_image is not None and bool(urls),
+        )

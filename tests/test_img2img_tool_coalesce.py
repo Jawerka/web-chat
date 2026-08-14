@@ -85,3 +85,21 @@ def test_group_url_init_matches_attachment_id() -> None:
     batches = group_tool_call_batches(parsed)
     assert len(batches) == 1
     assert batches[0].execution_args()["denoising_strengths"] == [0.5, 0.6]
+
+
+def test_group_keeps_different_shift_separate() -> None:
+    uid = "fbe2b769-1687-41b1-adab-35a8ecb073a1"
+    parsed = [
+        (
+            _tc("1"),
+            "img2img",
+            {"prompt": "tags", "shift": 3.0, "denoising_strength": 0.5, "attachment_id": uid},
+        ),
+        (
+            _tc("2"),
+            "img2img",
+            {"prompt": "tags", "shift": 1.5, "denoising_strength": 0.6, "attachment_id": uid},
+        ),
+    ]
+    batches = group_tool_call_batches(parsed)
+    assert len(batches) == 2

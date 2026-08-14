@@ -48,6 +48,15 @@
         case 'progress':
           h.onProgress?.(msg);
           break;
+        case 'subagent_start':
+          h.onSubagentStart?.(msg);
+          break;
+        case 'subagent_progress':
+          h.onSubagentProgress?.(msg);
+          break;
+        case 'subagent_done':
+          h.onSubagentDone?.(msg);
+          break;
         case 'generation_update':
           h.onGenerationUpdate?.(msg);
           break;

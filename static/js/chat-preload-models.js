@@ -321,33 +321,32 @@
   async function ensureBeforeSend(app, { quiet = true } = {}) {
     if (app._preloadingModels) return false;
 
-    let health;
-    try {
-      health = await fetchHealth(app);
-    } catch (err) {
-      app.log?.warn('preload', `health недоступен: ${err?.message || err}`);
-      return true;
-    }
-
-    const needs = await resolveNeeds(app, health);
-    if (!needs.any) {
-      if (needs.skippedRecent) {
-        app.log?.debug('preload', 'Прогрев пропущен: модели недавно использовались');
-      }
-      return true;
-    }
-
     beginPreloadSession(app);
+    const onProgress = (text) => showStatus(app, text);
 
     try {
-      const result = await executePreload(app, needs, {
-        onProgress: quiet ? undefined : (text) => showStatus(app, text),
-      });
+      let health;
+      try {
+        health = await fetchHealth(app);
+      } catch (err) {
+        app.log?.warn('preload', `health недоступен: ${err?.message || err}`);
+        return true;
+      }
+
+      const needs = await resolveNeeds(app, health);
+      if (!needs.any) {
+        if (needs.skippedRecent) {
+          app.log?.debug('preload', 'Прогрев пропущен: модели недавно использовались');
+        }
+        return true;
+      }
+
+      const result = await executePreload(app, needs, { onProgress });
       const message = formatReadyMessage(result, needs);
       app.log?.info('preload', `Автозагрузка перед отправкой: ${message}`);
       if (!quiet) showStatus(app, message, { success: true });
-      const socketOk = await endPreloadSession(app);
-      if (!socketOk) {
+      const socketOk = await app._ensureSocketReady?.(SOCKET_READY_MS);
+      if (socketOk === false) {
         showStatus(app, 'Соединение с сервером потеряно во время загрузки моделей. Подождите переподключения и повторите.', { error: true });
         return false;
       }
@@ -357,8 +356,11 @@
       const message = err?.message || 'Не удалось загрузить модели';
       showStatus(app, message, { error: true });
       app.log?.warn('preload', message);
-      await endPreloadSession(app);
       return false;
+    } finally {
+      app.socket?.setHoldReconnect?.(false);
+      app._preloadingModels = false;
+      WebChatComposer.syncSendState(app);
     }
   }
 

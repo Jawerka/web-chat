@@ -49,6 +49,18 @@ class Settings(BaseSettings):
     sd_sampler: str = "Euler a"
     sd_schedule_type: str = "Simple"
     sd_cfg_scale: float = 5.0
+    # Forge Neo: auto|neo|classic; классические sd_* выше не менять.
+    sd_webui_flavor: str = "auto"
+    sd_neo_sampler: str = "ER SDE"
+    sd_neo_schedule_type: str = "Beta"
+    sd_neo_cfg_scale: float = 4.0
+    sd_neo_shift: float = 3.0
+    sd_neo_steps: int = 32
+    sd_neo_negative_prompt: str = (
+        "score 1, score 2, score 3, blurry, worst quality, low quality, "
+        "bad anatomy, jpeg, jpeg artifacts, signature, watermark, censored, "
+        "bar censor, logo"
+    )
     sd_seed: int = 3191087996
     sd_width: int = 1024
     sd_height: int = 1024
@@ -92,6 +104,17 @@ class Settings(BaseSettings):
     max_consecutive_tool_skips: int = 2
     max_history_messages: int = 60
     max_extract_chars: int = 50000
+    # Субагенты (007): глубина ниже координатора, слоты на ход, свёртка
+    max_subagent_depth: int = 2
+    max_concurrent_subagents: int = 2
+    max_subagent_tool_rounds: int = 6
+    max_subagent_result_chars: int = 4096
+    max_subagent_brief_chars: int = 2000
+    max_coordinator_tool_result_chars: int = 8000
+    # 0 = использовать MCP_TIMEOUT
+    subagent_timeout_sec: int = 0
+    max_fetch_url_bytes: int = 1_572_864
+    web_search_url: str = ""
     # Ф1: снимок каталога @alias в system prompt (macro_context=full)
     macro_context_full_max_chars: int = 12_000
     macro_context_full_max_macros: int = 80
@@ -219,6 +242,13 @@ class Settings(BaseSettings):
     def effective_mcp_port(self) -> int:
         """Порт MCP (streamable-http); по умолчанию web_port + 1."""
         return self.mcp_port if self.mcp_port > 0 else self.web_port + 1
+
+    @property
+    def effective_subagent_timeout_sec(self) -> int:
+        """Таймаут одного subagent run; 0 в конфиге = MCP_TIMEOUT."""
+        if self.subagent_timeout_sec and self.subagent_timeout_sec > 0:
+            return self.subagent_timeout_sec
+        return self.mcp_timeout
 
     @model_validator(mode="after")
     def validate_auth_settings(self) -> Settings:

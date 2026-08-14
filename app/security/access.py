@@ -31,6 +31,22 @@ def client_ip_from_request(request: Request | WebSocket) -> str:
     return "unknown"
 
 
+def is_loopback_ip(host: str | None) -> bool:
+    """True для 127.0.0.1, ::1 и IPv6-mapped loopback (::ffff:127.0.0.1)."""
+    if not host or host == "unknown":
+        return False
+    try:
+        addr = ip_address(host.strip())
+    except ValueError:
+        return False
+    if addr.is_loopback:
+        return True
+    mapped = getattr(addr, "ipv4_mapped", None)
+    if mapped is not None:
+        return mapped.is_loopback
+    return False
+
+
 def check_api_key(request: Request | WebSocket) -> None:
     """
     Проверить ключ доступа, если задан API_ACCESS_KEY в .env.

@@ -50,15 +50,30 @@ def cleanup_directory_by_mtime(root: Path, retention_days: int) -> int:
 
 
 def _prune_empty_dirs(root: Path) -> None:
-    """Удалить пустые подкаталоги (снизу вверх)."""
+    """Удалить пустые подкаталоги (снизу вверх).
+
+    Служебный ``GENERATED_THUMB_ROOT`` не удаляется даже если пуст —
+    иначе следующая генерация пишет ERROR «No such file or directory».
+    """
     if not root.is_dir():
         return
+    protected: set[Path] = set()
+    try:
+        protected.add(media_utils.GENERATED_THUMB_ROOT.resolve())
+    except OSError:
+        pass
     for path in sorted(root.rglob("*"), key=lambda p: len(p.parts), reverse=True):
-        if path.is_dir():
-            try:
-                path.rmdir()
-            except OSError:
-                pass
+        if not path.is_dir():
+            continue
+        try:
+            if path.resolve() in protected:
+                continue
+        except OSError:
+            continue
+        try:
+            path.rmdir()
+        except OSError:
+            pass
 
 
 def run_filesystem_cleanup() -> dict[str, int]:

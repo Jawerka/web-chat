@@ -26,6 +26,7 @@ from app.db.repositories import (
 )
 from app.diag_logging import log_event, summarize_llm_messages
 from app.integrations.llm_client import LLMClient, LLMCompletion
+from app.integrations.sd_recipe import append_live_sd_system_suffix
 from app.integrations.tool_definitions import tools_for_preset_slug
 from app.integrations.tool_executor import ToolExecutor, ToolResult
 from app.services.agent import message_persister as mp
@@ -33,6 +34,8 @@ from app.services.agent import tool_call_handler as tch
 from app.services.agent.llm_user_parts import llm_user_parts
 from app.services.agent.rag_injector import apply_macros_and_rag_to_system
 from app.services.agent.regenerate_builder import build_regenerate_user_message
+from app.services.agent.subagent.limits import make_subagent_slot
+from app.services.agent.subagent.prompts import append_coordinator_delegation
 from app.services.agent.tool_call_handler import _SD_TOOL_SEMAPHORE
 from app.services.agent.types import AgentTurnResult, EventEmitter
 from app.services.attachment_service import AttachmentService
@@ -99,6 +102,11 @@ class AgentOrchestrator:
         emit_progress_cb: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
         emit_image_cb: Callable[[list[str], list[str] | None], Awaitable[None]]
         | None = None,
+        emit: EventEmitter | None = None,
+        tool_state: Any | None = None,
+        subagent_slot: asyncio.Semaphore | None = None,
+        subagent_depth: int = 0,
+        subagent_run_id: uuid.UUID | None = None,
     ) -> ToolExecutor:
         if self._tools is not None:
             return self._tools
@@ -110,6 +118,12 @@ class AgentOrchestrator:
             cancel_event=cancel_event,
             emit_progress=emit_progress_cb,
             emit_image=emit_image_cb,
+            emit=emit,
+            tool_state=tool_state,
+            subagent_slot=subagent_slot,
+            subagent_depth=subagent_depth,
+            subagent_run_id=subagent_run_id,
+            llm=self._llm,
         )
 
     @staticmethod
@@ -260,7 +274,10 @@ class AgentOrchestrator:
 
             preset = await preset_repo.get_by_id(conversation.preset_id)
             system_prompt = preset.system_prompt if preset else ""
-            preset_tools = tools_for_preset_slug(preset.slug if preset else None)
+            preset_tools = tools_for_preset_slug(
+                preset.slug if preset else None,
+                sd_webui_url=self._sd_webui_url,
+            )
 
             att_service = AttachmentService(session)
             attachments = await filter_available_image_attachments(
@@ -357,6 +374,11 @@ class AgentOrchestrator:
                 all_macros=all_macros,
                 document_rag=document_rag,
             )
+            system_prompt = append_live_sd_system_suffix(
+                system_prompt,
+                self._sd_webui_url,
+            )
+            system_prompt = append_coordinator_delegation(system_prompt)
 
             history = await msg_repo.list_for_llm(
                 conversation_id,
@@ -392,6 +414,8 @@ class AgentOrchestrator:
             llm_model=llm_model,
             llm_messages=llm_messages,
             rag_sources=rag_hits or None,
+            subagent_depth=0,
+            subagent_slot=make_subagent_slot(),
         )
         stream_draft = turn_ctx.stream_draft
         assert stream_draft is not None
@@ -468,6 +492,11 @@ class AgentOrchestrator:
                     cancel_event=cancel_event,
                     emit_progress_cb=push_progress,
                     emit_image_cb=push_tool_images,
+                    emit=turn_ctx.emit,
+                    tool_state=turn_ctx.tool_state,
+                    subagent_slot=turn_ctx.subagent_slot,
+                    subagent_depth=turn_ctx.subagent_depth,
+                    subagent_run_id=turn_ctx.subagent_run_id,
                 )
                 anti_loop_done = await self._run_completion_tool_calls(
                     ctx=turn_ctx,
@@ -504,6 +533,8 @@ class AgentOrchestrator:
                     existing_message_id=stream_draft.message_id,
                     rag_sources=turn_ctx.rag_sources,
                     reasoning=self._turn_reasoning(stream_draft, completion),
+                    source_user_message_id=user_message.id,
+                    subagents=await stream_draft.take_terminal_subagents_snapshot(),
                 )
                 await self._emit_turn_done(
                     session,
@@ -545,6 +576,8 @@ class AgentOrchestrator:
                 overflow_note=self._tool_loop_overflow_note(),
                 rag_sources=turn_ctx.rag_sources,
                 reasoning=self._turn_reasoning(stream_draft, completion),
+                source_user_message_id=user_message.id,
+                subagents=await stream_draft.take_terminal_subagents_snapshot(),
             )
             await session.commit()
         if partial is not None:
@@ -593,7 +626,10 @@ class AgentOrchestrator:
 
             preset = await preset_repo.get_by_id(conversation.preset_id)
             system_prompt = preset.system_prompt if preset else ""
-            preset_tools = tools_for_preset_slug(preset.slug if preset else None)
+            preset_tools = tools_for_preset_slug(
+                preset.slug if preset else None,
+                sd_webui_url=self._sd_webui_url,
+            )
 
             user_parts: list[dict[str, Any]] | str
             if user_message.content_json and "parts" in user_message.content_json:
@@ -633,6 +669,11 @@ class AgentOrchestrator:
                 document_rag=document_rag,
                 log_prefix="(regenerate) ",
             )
+            system_prompt = append_live_sd_system_suffix(
+                system_prompt,
+                self._sd_webui_url,
+            )
+            system_prompt = append_coordinator_delegation(system_prompt)
 
             history = await msg_repo.list_for_llm(
                 conversation_id,
@@ -694,6 +735,8 @@ class AgentOrchestrator:
             llm_model=llm_model,
             llm_messages=llm_messages,
             rag_sources=rag_hits or None,
+            subagent_depth=0,
+            subagent_slot=make_subagent_slot(),
         )
         stream_draft = turn_ctx.stream_draft
         assert stream_draft is not None
@@ -770,6 +813,11 @@ class AgentOrchestrator:
                     cancel_event=cancel_event,
                     emit_progress_cb=push_progress,
                     emit_image_cb=push_tool_images,
+                    emit=turn_ctx.emit,
+                    tool_state=turn_ctx.tool_state,
+                    subagent_slot=turn_ctx.subagent_slot,
+                    subagent_depth=turn_ctx.subagent_depth,
+                    subagent_run_id=turn_ctx.subagent_run_id,
                 )
                 anti_loop_done = await self._run_completion_tool_calls(
                     ctx=turn_ctx,
@@ -806,6 +854,8 @@ class AgentOrchestrator:
                     existing_message_id=stream_draft.message_id,
                     rag_sources=turn_ctx.rag_sources,
                     reasoning=self._turn_reasoning(stream_draft, completion),
+                    source_user_message_id=user_message.id,
+                    subagents=await stream_draft.take_terminal_subagents_snapshot(),
                 )
                 await self._emit_turn_done(
                     session,
@@ -847,6 +897,8 @@ class AgentOrchestrator:
                 overflow_note=self._tool_loop_overflow_note(),
                 rag_sources=turn_ctx.rag_sources,
                 reasoning=self._turn_reasoning(stream_draft, completion),
+                source_user_message_id=user_message.id,
+                subagents=await stream_draft.take_terminal_subagents_snapshot(),
             )
             await session.commit()
         if partial is not None:

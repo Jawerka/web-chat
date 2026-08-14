@@ -58,6 +58,11 @@ def run_migrations_online() -> None:
         poolclass=pool.NullPool,
     )
     with connectable.connect() as connection:
+        dbapi = getattr(connection.connection, "dbapi_connection", None)
+        if dbapi is not None and hasattr(dbapi, "set_client_encoding"):
+            # Postgres стенда: database encoding SQL_ASCII; без UTF8
+            # data-revision с русским system_prompt падает UnicodeEncodeError.
+            dbapi.set_client_encoding("UTF8")
         context.configure(
             connection=connection,
             target_metadata=target_metadata,

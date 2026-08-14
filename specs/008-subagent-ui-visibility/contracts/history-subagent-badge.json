@@ -1,0 +1,53 @@
+{
+  "title": "Элемент метки субагента",
+  "description": "Один запуск в content_json.subagents сообщения ассистента после сверки с учётом. Имена полей английские.",
+  "type": "object",
+  "required": ["id", "role", "status"],
+  "properties": {
+    "id": {
+      "type": "string",
+      "format": "uuid",
+      "description": "subagent_runs.id"
+    },
+    "role": {
+      "type": "string",
+      "enum": ["image", "document", "web", "general"]
+    },
+    "status": {
+      "type": "string",
+      "enum": ["succeeded", "failed", "cancelled", "rejected"],
+      "description": "Итоговый статус из учёта, не из текста модели"
+    },
+    "title": {
+      "type": "string",
+      "description": "Краткий заголовок; пустая строка допустима"
+    },
+    "summary": {
+      "type": "string",
+      "description": "Краткое резюме (result_summary); пустая строка допустима"
+    },
+    "depth": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2
+    }
+  },
+  "examples": [
+    {
+      "id": "11111111-1111-1111-1111-111111111111",
+      "role": "image",
+      "status": "succeeded",
+      "title": "Генерация изображения",
+      "summary": "Сгенерировано 1 изображение.",
+      "depth": 1
+    },
+    {
+      "id": "22222222-2222-2222-2222-222222222222",
+      "role": "web",
+      "status": "cancelled",
+      "title": "Загрузка страницы",
+      "summary": "",
+      "depth": 1
+    }
+  ]
+}

@@ -26,6 +26,7 @@ _MERGE_KEYS = frozenset(
         "cfg_scale",
         "sampler_name",
         "scheduler",
+        "shift",
         "seed",
         "resize_mode",
         "restore_faces",

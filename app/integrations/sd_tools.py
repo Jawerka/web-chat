@@ -8,15 +8,15 @@ from __future__ import annotations
 
 import base64
 import io
-import json
 import logging
 import time
-from pathlib import Path
 from collections.abc import Callable
+from pathlib import Path
 from typing import TYPE_CHECKING, TypeAlias
 
 import requests
 from fastmcp import FastMCP
+
 from app.config import settings
 from app.integrations.img2img_service import (
     Img2ImgRequest,
@@ -37,12 +37,18 @@ from app.integrations.media_utils import (
     generated_thumb_url,
     resolve_trusted_generated_source,
 )
-from app.integrations.sd_filename import extract_seed_from_parameters, save_sd_generated_image
+from app.integrations.runtime_config import resolve_sd_webui_url
+from app.integrations.sd_backend import (
+    SdBackendProfile,
+    detect_sd_backend,
+    invalidate_sd_backend_cache,
+)
 from app.integrations.sd_batch import SD_BATCH_SIZE, clamp_txt2img_n_iter
+from app.integrations.sd_filename import extract_seed_from_parameters, save_sd_generated_image
 from app.integrations.sd_http import SdUnavailableError, sd_post_json
+from app.integrations.sd_recipe import SdRecipe, resolve_sd_recipe
 from app.integrations.sd_warmup import invalidate_sd_ready_cache
 from app.services.job_queue import JobCancelled
-from app.integrations.runtime_config import resolve_sd_webui_url
 
 if TYPE_CHECKING:
     pass
@@ -68,13 +74,14 @@ def get_sd_session() -> requests.Session:
 
 def generate_image(
     prompt: str,
-    negative_prompt: str = "",
-    steps: int = 22,
+    negative_prompt: str | None = None,
+    steps: int | None = None,
     width: int = 1024,
     height: int = 1024,
-    cfg_scale: float = 5.0,
-    sampler_name: str = "Euler a",
-    scheduler: str = "",
+    cfg_scale: float | None = None,
+    sampler_name: str | None = None,
+    scheduler: str | None = None,
+    shift: float | None = None,
     seed: int | None = None,
     restore_faces: bool = False,
     tiling: bool = False,
@@ -88,19 +95,43 @@ def generate_image(
     Returns:
         Текстовый отчёт с URL (PUBLIC_BASE_URL/media/generated/...).
     """
+    t0 = time.monotonic()
+    sd_base = resolve_sd_webui_url(sd_webui_url)
+    try:
+        profile = detect_sd_backend(sd_base)
+    except Exception as exc:
+        logger.warning("SD backend detect failed, classic recipe: %s", exc)
+        profile = SdBackendProfile(
+            flavor="classic",
+            version="",
+            preset="other",
+            checkpoint="",
+            supports_reload_checkpoint=True,
+        )
+    recipe = resolve_sd_recipe(
+        profile,
+        {
+            "steps": steps,
+            "cfg_scale": cfg_scale,
+            "sampler_name": sampler_name,
+            "scheduler": scheduler,
+            "negative_prompt": negative_prompt,
+            "shift": shift,
+        },
+    )
+
     logger.info(
         "SD txt2img запрос: prompt=%r count=%d %dx%d steps=%d seed=%s url=%s",
         prompt[:80],
         clamp_txt2img_n_iter(count),
         width,
         height,
-        steps,
+        recipe.steps,
         seed,
-        sd_base if (sd_base := resolve_sd_webui_url(sd_webui_url)) else settings.sd_webui_url,
+        sd_base,
     )
-    t0 = time.monotonic()
 
-    if not (1 <= steps <= 150):
+    if not (1 <= recipe.steps <= 150):
         raise ValueError("steps должен быть от 1 до 150")
 
     def _clamp_dim(value: int, default: int) -> int:
@@ -111,29 +142,34 @@ def generate_image(
 
     width = _clamp_dim(width, settings.sd_width)
     height = _clamp_dim(height, settings.sd_height)
-    if not (1 <= cfg_scale <= 30):
+    if not (1 <= recipe.cfg_scale <= 30):
         raise ValueError("cfg_scale должен быть от 1 до 30")
 
     current_seed = pick_seed(seed)
     n_iter = clamp_txt2img_n_iter(count)
 
-    payload = {
+    payload: dict[str, object] = {
         "prompt": prompt,
-        "negative_prompt": negative_prompt or settings.sd_negative_prompt,
-        "steps": steps,
+        "negative_prompt": recipe.negative_prompt,
+        "steps": recipe.steps,
         "width": width,
         "height": height,
-        "cfg_scale": cfg_scale,
-        "sampler_name": sampler_name or settings.sd_sampler,
-        "scheduler": scheduler or settings.sd_schedule_type,
+        "cfg_scale": recipe.cfg_scale,
+        "sampler_name": recipe.sampler_name,
+        "scheduler": recipe.scheduler,
         "seed": current_seed,
         "n_iter": n_iter,
         "batch_size": SD_BATCH_SIZE,
         "tiling": tiling,
         "restore_faces": restore_faces,
     }
+    if recipe.shift is not None:
+        payload["distilled_cfg_scale"] = recipe.shift
+    if recipe.clip_skip:
+        payload["override_settings"] = {
+            "CLIP_stop_at_last_layers": recipe.clip_skip,
+        }
 
-    sd_base = resolve_sd_webui_url(sd_webui_url)
     session = get_sd_session()
     url = f"{sd_base}/sdapi/v1/txt2img"
     try:
@@ -146,10 +182,23 @@ def generate_image(
         )
     except SdUnavailableError:
         elapsed = time.monotonic() - t0
+        invalidate_sd_backend_cache(sd_base)
         logger.error("SD txt2img недоступен за %.1fs (url=%s)", elapsed, url)
         raise
+    except requests.HTTPError as exc:
+        elapsed = time.monotonic() - t0
+        invalidate_sd_backend_cache(sd_base)
+        invalidate_sd_ready_cache(sd_base)
+        logger.error(
+            "SD txt2img HTTP ошибка за %.1fs: %s (url=%s)",
+            elapsed,
+            exc,
+            url,
+        )
+        raise RuntimeError(f"SD txt2img: {sd_error_message(exc)}") from exc
     except requests.RequestException as exc:
         elapsed = time.monotonic() - t0
+        invalidate_sd_backend_cache(sd_base)
         invalidate_sd_ready_cache(sd_base)
         logger.error(
             "SD txt2img ошибка за %.1fs: %s (url=%s)",
@@ -276,17 +325,28 @@ def _save_img2img_outputs(
     return results
 
 
+def _detect_sd_profile(sd_base: str) -> SdBackendProfile:
+    """Профиль WebUI; при сбое детекта — classic (как txt2img)."""
+    try:
+        return detect_sd_backend(sd_base)
+    except Exception as exc:
+        logger.warning("SD backend detect failed, classic recipe: %s", exc)
+        return SdBackendProfile(
+            flavor="classic",
+            version="",
+            preset="other",
+            checkpoint="",
+            supports_reload_checkpoint=True,
+        )
+
+
 def _post_img2img_once(
     *,
     prepared: PreparedInitImage,
     prompt: str,
-    negative_prompt: str,
-    steps: int,
+    recipe: SdRecipe,
     out_w: int,
     out_h: int,
-    cfg_scale: float,
-    sampler_name: str,
-    scheduler: str,
     seed: int,
     denoising_strength: float,
     restore_faces: bool,
@@ -300,19 +360,21 @@ def _post_img2img_once(
         prompt=prompt,
         init_image_bytes=prepared.png_bytes,
         init_source_name=prepared.source_name,
-        negative_prompt=negative_prompt,
-        steps=steps,
+        negative_prompt=recipe.negative_prompt,
+        steps=recipe.steps,
         width=out_w,
         height=out_h,
-        cfg_scale=cfg_scale,
-        sampler_name=sampler_name,
-        scheduler=scheduler,
+        cfg_scale=recipe.cfg_scale,
+        sampler_name=recipe.sampler_name,
+        scheduler=recipe.scheduler,
         seed=seed,
         denoising_strength=denoising_strength,
         restore_faces=restore_faces,
         tiling=tiling,
         resize_mode=resize_mode,
         description=description,
+        shift=recipe.shift,
+        clip_skip=recipe.clip_skip,
     )
     validate_img2img_request(req)
     current_seed = pick_seed(seed)
@@ -346,9 +408,18 @@ def _post_img2img_once(
             operation="img2img",
         )
     except SdUnavailableError as exc:
+        invalidate_sd_backend_cache(sd_base)
         logger.error("SD img2img недоступен (url=%s)", url)
         raise RuntimeError(str(exc)) from exc
+    except requests.HTTPError as exc:
+        invalidate_sd_backend_cache(sd_base)
+        invalidate_sd_ready_cache(sd_base)
+        msg = sd_error_message(exc)
+        logger.error("SD img2img HTTP ошибка: %s (url=%s)", msg, url)
+        raise RuntimeError(f"SD img2img: {msg}") from exc
     except requests.RequestException as exc:
+        invalidate_sd_backend_cache(sd_base)
+        invalidate_sd_ready_cache(sd_base)
         msg = sd_error_message(exc)
         logger.error("SD img2img ошибка: %s (url=%s)", msg, url)
         raise RuntimeError(f"SD img2img: {msg}") from exc
@@ -394,13 +465,14 @@ def img2img(
     *,
     init_image_bytes: bytes | None = None,
     init_source_name: str = "",
-    negative_prompt: str = "",
-    steps: int = 22,
+    negative_prompt: str | None = None,
+    steps: int | None = None,
     width: int = 0,
     height: int = 0,
-    cfg_scale: float = 5.0,
-    sampler_name: str = "Euler a",
-    scheduler: str = "",
+    cfg_scale: float | None = None,
+    sampler_name: str | None = None,
+    scheduler: str | None = None,
+    shift: float | None = None,
     seed: int | None = None,
     denoising_strength: float = 0.54,
     denoising_strengths: list[float] | None = None,
@@ -419,13 +491,30 @@ def img2img(
     width/height = 0 — размер как у исходника (после prepare_init_image).
     denoising_strengths — несколько значений denoise с одним и тем же init (до 12).
     on_variant_saved — синхронный callback после каждого сохранённого варианта (для стрима в чат).
+    Семплер/шаги/CFG/Shift/негатив: None или пустая строка — рецепт живого WebUI.
     """
+    if not prompt.strip():
+        raise ValueError("prompt не может быть пустым")
     if init_image_bytes is None:
         if not init_image_url.strip():
             raise ValueError("Укажите init_image_url или передайте init_image_bytes")
         init_path = resolve_trusted_generated_source(init_image_url)
         init_image_bytes = init_path.read_bytes()
         init_source_name = init_source_name or init_path.name
+
+    sd_base = resolve_sd_webui_url(sd_webui_url)
+    profile = _detect_sd_profile(sd_base)
+    recipe = resolve_sd_recipe(
+        profile,
+        {
+            "steps": steps,
+            "cfg_scale": cfg_scale,
+            "sampler_name": sampler_name,
+            "scheduler": scheduler,
+            "negative_prompt": negative_prompt,
+            "shift": shift,
+        },
+    )
 
     strengths = normalize_denoising_strengths(denoising_strength, denoising_strengths)
 
@@ -462,13 +551,9 @@ def img2img(
             items, last_meta = _post_img2img_once(
                 prepared=prepared,
                 prompt=prompt,
-                negative_prompt=negative_prompt,
-                steps=steps,
+                recipe=recipe,
                 out_w=out_w,
                 out_h=out_h,
-                cfg_scale=cfg_scale,
-                sampler_name=sampler_name,
-                scheduler=scheduler,
                 seed=seed,
                 denoising_strength=ds,
                 restore_faces=restore_faces,
@@ -665,13 +750,14 @@ def register_sd_tools(mcp: FastMCP) -> None:
     @mcp.tool()
     def generate_image_tool(
         prompt: str,
-        negative_prompt: str = "",
-        steps: int = 22,
+        negative_prompt: str | None = None,
+        steps: int | None = None,
         width: int = 1024,
         height: int = 1024,
-        cfg_scale: float = 5.0,
-        sampler_name: str = "Euler a",
-        scheduler: str = "",
+        cfg_scale: float | None = None,
+        sampler_name: str | None = None,
+        scheduler: str | None = None,
+        shift: float | None = None,
         seed: int | None = None,
         restore_faces: bool = False,
         tiling: bool = False,
@@ -692,6 +778,7 @@ def register_sd_tools(mcp: FastMCP) -> None:
             cfg_scale=cfg_scale,
             sampler_name=sampler_name,
             scheduler=scheduler,
+            shift=shift,
             seed=seed,
             restore_faces=restore_faces,
             tiling=tiling,
@@ -703,13 +790,14 @@ def register_sd_tools(mcp: FastMCP) -> None:
     def img2img_tool(
         prompt: str,
         init_image_url: str,
-        negative_prompt: str = "",
-        steps: int = 22,
+        negative_prompt: str | None = None,
+        steps: int | None = None,
         width: int = 0,
         height: int = 0,
-        cfg_scale: float = 5.0,
-        sampler_name: str = "Euler a",
-        scheduler: str = "",
+        cfg_scale: float | None = None,
+        sampler_name: str | None = None,
+        scheduler: str | None = None,
+        shift: float | None = None,
         seed: int | None = None,
         denoising_strength: float = 0.54,
         restore_faces: bool = False,
@@ -717,7 +805,7 @@ def register_sd_tools(mcp: FastMCP) -> None:
         resize_mode: int = 0,
         description: str = "",
     ) -> str:
-        """Доработать изображение (img2img). init_image_url — URL из чата; width/height 0 = размер исходника."""
+        """Доработать изображение (img2img). init_image_url — URL из чата; 0 = размер исходника."""
         return img2img(
             prompt=prompt,
             init_image_url=init_image_url,
@@ -728,6 +816,7 @@ def register_sd_tools(mcp: FastMCP) -> None:
             cfg_scale=cfg_scale,
             sampler_name=sampler_name,
             scheduler=scheduler,
+            shift=shift,
             seed=seed,
             denoising_strength=denoising_strength,
             restore_faces=restore_faces,

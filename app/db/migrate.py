@@ -45,6 +45,7 @@ async def run_sqlite_migrations(engine: AsyncEngine) -> None:
         await _migrate_preset_prompts(conn)
         await _migrate_gallery_plan_new(conn)
         await _migrate_upload_gallery_sort_order(conn)
+        await _migrate_subagent_runs(conn)
         await _normalize_dashed_uuid_ids(conn)
         await _normalize_sqlite_enum_names(conn)
 
@@ -78,6 +79,52 @@ async def _migrate_document_chunks(conn) -> None:
         text("CREATE INDEX ix_document_chunks_conversation_id ON document_chunks (conversation_id)"),
     )
     logger.info("Миграция: таблица document_chunks")
+
+
+async def _migrate_subagent_runs(conn) -> None:
+    """007: учёт запусков субагентов."""
+    result = await conn.execute(
+        text("SELECT name FROM sqlite_master WHERE type='table' AND name='subagent_runs'"),
+    )
+    if result.fetchone() is not None:
+        return
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE subagent_runs (
+                id TEXT PRIMARY KEY,
+                conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+                source_user_message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+                parent_run_id TEXT REFERENCES subagent_runs(id) ON DELETE SET NULL,
+                depth INTEGER NOT NULL,
+                role VARCHAR(16) NOT NULL,
+                status VARCHAR(16) NOT NULL,
+                task TEXT NOT NULL,
+                brief TEXT,
+                result_summary TEXT,
+                result_json TEXT,
+                trace_json TEXT,
+                error_message TEXT,
+                started_at DATETIME,
+                finished_at DATETIME,
+                created_at DATETIME NOT NULL DEFAULT (CURRENT_TIMESTAMP)
+            )
+            """,
+        ),
+    )
+    await conn.execute(
+        text(
+            "CREATE INDEX ix_subagent_runs_conversation_source "
+            "ON subagent_runs (conversation_id, source_user_message_id)"
+        ),
+    )
+    await conn.execute(
+        text("CREATE INDEX ix_subagent_runs_parent_run_id ON subagent_runs (parent_run_id)"),
+    )
+    await conn.execute(
+        text("CREATE INDEX ix_subagent_runs_status ON subagent_runs (status)"),
+    )
+    logger.info("Миграция: таблица subagent_runs")
 
 
 async def _migrate_users_auth(conn) -> None:

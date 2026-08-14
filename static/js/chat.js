@@ -59,6 +59,7 @@ class ChatApp {
     this._generationWatchRunning = false;
     this._generationHadImages = false;
     this._generationNotifyPending = false;
+    this._activeSubagents = new Map();
     this._wsOfflineBannerShown = false;
     this._wsReconnecting = false;
     this._uiState = CHAT_UI_STATE.READY;
@@ -799,6 +800,8 @@ class ChatApp {
     const last = rows[rows.length - 1];
     if (last) {
       last.dataset.messageId = userMessageId;
+      delete last.dataset.pendingSend;
+      this._pendingSendAttempt = null;
       this._syncMessageActions(last, 'user');
       return;
     }
@@ -1416,8 +1419,23 @@ class ChatApp {
     WebChatMessages.addAssistantBubble(this, text, imageUrls, messageId);
   }
 
-  _buildAssistantRow(text, imageUrls, messageId = null, ragHits = null, reasoning = null) {
-    return WebChatMessages.buildAssistantRow(this, text, imageUrls, messageId, ragHits, reasoning);
+  _buildAssistantRow(
+    text,
+    imageUrls,
+    messageId = null,
+    ragHits = null,
+    reasoning = null,
+    contentJson = null,
+  ) {
+    return WebChatMessages.buildAssistantRow(
+      this,
+      text,
+      imageUrls,
+      messageId,
+      ragHits,
+      reasoning,
+      contentJson,
+    );
   }
 
   async _attachRagSourcesAfterTurn(assistantMessageId) {
@@ -1535,6 +1553,9 @@ class ChatApp {
       onToolStart: (name) => this.onToolStart(name),
       onToolDone: (name, summary, skipped) => this.onToolDone(name, summary, skipped),
       onProgress: (msg) => this.onProgress(msg),
+      onSubagentStart: (msg) => this.onSubagentStart(msg),
+      onSubagentProgress: (msg) => this.onSubagentProgress(msg),
+      onSubagentDone: (msg) => this.onSubagentDone(msg),
       onGenerationUpdate: (msg) => this.onGenerationUpdate(msg),
       onAck: (msg) => this.onAck(msg),
       onDone: (msg) => this.onTurnDone(msg),
@@ -1807,6 +1828,9 @@ class ChatApp {
   onProgress(msg) {
     if (!msg) return;
     this._ensureStreamTarget();
+    if (Array.isArray(msg.subagents)) {
+      this._replaceSubagents(msg.subagents);
+    }
     if (msg.stage) {
       this._setUiActivityStage(msg.stage);
     }
@@ -1817,6 +1841,100 @@ class ChatApp {
       detail: msg.detail,
       preview: msg.preview,
     });
+    this._renderSubagentStatus();
+    this._scheduleScrollToBottom();
+  }
+
+  _subagentList() {
+    return [...(this._activeSubagents?.values() || [])];
+  }
+
+  _subagentIsTerminal(status) {
+    return ['succeeded', 'failed', 'cancelled', 'rejected'].includes(
+      String(status || '').trim(),
+    );
+  }
+
+  _upsertSubagent(item) {
+    if (!item?.id) return;
+    if (!this._activeSubagents) this._activeSubagents = new Map();
+    const prev = this._activeSubagents.get(item.id) || {};
+    this._activeSubagents.set(item.id, { ...prev, ...item });
+  }
+
+  _replaceSubagents(list) {
+    const terminals = [];
+    for (const item of this._activeSubagents?.values() || []) {
+      if (this._subagentIsTerminal(item.status)) terminals.push(item);
+    }
+    this._activeSubagents = new Map();
+    (list || []).forEach((s) => this._upsertSubagent(s));
+    terminals.forEach((s) => {
+      if (this._activeSubagents.has(s.id)) return;
+      this._upsertSubagent(s);
+    });
+  }
+
+  _mergeTerminalSubagents(list) {
+    (list || []).forEach((s) => {
+      if (!s?.id) return;
+      const prev = this._activeSubagents?.get(s.id);
+      if (prev && !this._subagentIsTerminal(prev.status)) return;
+      this._upsertSubagent(s);
+    });
+  }
+
+  _renderSubagentStatus() {
+    if (!this.streamEl) return;
+    const status = this.streamEl.querySelector('.message-status');
+    if (typeof WebChatMessages?.renderSubagentStatus === 'function') {
+      WebChatMessages.renderSubagentStatus(status, this._subagentList());
+    }
+    if (this._activeSubagents?.size && status) {
+      status.classList.remove('hidden');
+      this.streamEl.classList.add('waiting', 'is-busy');
+    }
+  }
+
+  onSubagentStart(msg) {
+    if (!msg?.id) return;
+    this._ensureStreamTarget();
+    this._upsertSubagent({
+      id: msg.id,
+      role: msg.role,
+      title: msg.title,
+      status: 'running',
+      depth: msg.depth,
+    });
+    this._setUiActivityStage('llm_tools');
+    this.showProgress(msg.title || null, { stage: 'llm_tools' });
+    this._renderSubagentStatus();
+    this._scheduleScrollToBottom();
+  }
+
+  onSubagentProgress(msg) {
+    if (!msg?.id) return;
+    this._ensureStreamTarget();
+    this._upsertSubagent({
+      id: msg.id,
+      stage: msg.stage,
+      detail: msg.detail,
+      status: 'running',
+    });
+    this._renderSubagentStatus();
+    this._scheduleScrollToBottom();
+  }
+
+  onSubagentDone(msg) {
+    if (!msg?.id) return;
+    this._ensureStreamTarget();
+    const status = String(msg.status || '').trim();
+    this._upsertSubagent({
+      id: msg.id,
+      status: this._subagentIsTerminal(status) ? status : 'succeeded',
+      summary: msg.summary,
+    });
+    this._renderSubagentStatus();
     this._scheduleScrollToBottom();
   }
 
@@ -1840,6 +1958,9 @@ class ChatApp {
   _onWsConnected(msg) {
     const inProgress = Boolean(msg?.in_progress || msg?.generation_in_progress);
     if (inProgress) {
+      if (Array.isArray(msg.subagents)) {
+        this._replaceSubagents(msg.subagents);
+      }
       void this._resumeOngoingGeneration(msg);
     } else if (!this._generationWatchRunning) {
       this._generationResumeActive = false;
@@ -1947,6 +2068,10 @@ class ChatApp {
 
   _syncResumeProgress(status = {}) {
     if (!this.streamEl) return;
+    if (Array.isArray(status.subagents)) {
+      this._replaceSubagents(status.subagents);
+      this._renderSubagentStatus();
+    }
     const hasText = Boolean(WebChatMessages.assistantDisplayText(this.streamText || ''));
     const hasImages = Boolean(this.streamImagesEl?.children.length);
     const hasReasoning = Boolean(
@@ -2159,6 +2284,16 @@ class ChatApp {
     }
 
     this._syncAssistantLayoutClasses(this.streamEl);
+
+    const cj = target.content_json || {};
+    this._mergeTerminalSubagents(cj.subagents);
+    (cj.active_subagents || []).forEach((s) => {
+      if (!s?.id) return;
+      const prev = this._activeSubagents?.get(s.id);
+      if (prev && this._subagentIsTerminal(prev.status)) return;
+      this._upsertSubagent(s);
+    });
+    this._renderSubagentStatus();
   }
 
   _watchGenerationUntilDone() {
@@ -2312,6 +2447,11 @@ class ChatApp {
           if (block) msgEl.insertBefore(block, msgEl.firstChild);
         }
       }
+      const row = this._findRow(messageId);
+      const msgEl = row?.querySelector('.chat-message.assistant');
+      if (msgEl && typeof WebChatMessages?.attachHistorySubagentBadge === 'function') {
+        WebChatMessages.attachHistorySubagentBadge(msgEl, target.content_json || {});
+      }
     } catch (err) {
       this.log?.warn('chat', `sync final text: ${err.message}`);
     }
@@ -2343,7 +2483,18 @@ class ChatApp {
     }
     el.classList.remove('streaming', 'waiting', 'is-busy');
     const status = el.querySelector('.message-status');
-    status?.classList.add('hidden');
+    if (status) {
+      this._setStatusPreview(status, null);
+      const pill = status.querySelector('.message-status-pill');
+      if (pill) pill.classList.add('hidden');
+      const list = status.querySelector('.message-subagents');
+      const hasSubagents = Boolean(
+        list && !list.classList.contains('hidden') && list.children.length,
+      );
+      // FR-012: постоянная метка субагентов остаётся после done (не прятать вместе с progress).
+      status.classList.toggle('hidden', !hasSubagents);
+    }
+    el.classList.remove('has-live-preview');
     this._syncAssistantLayoutClasses(el);
   }
 
@@ -2378,10 +2529,33 @@ class ChatApp {
   }
 
   onWsError(message, code, errorId) {
+    if (code === 'busy') {
+      const opts = errorId ? { errorId } : {};
+      this.showError(message || 'Уже выполняется генерация', 8000, opts);
+      this.log?.warn('ws', 'Беседа занята (busy)', {
+        message,
+        conversation_id: this.currentConvId || null,
+      });
+      this.$.chatMessages
+        ?.querySelectorAll('[data-pending-send="1"]')
+        .forEach((row) => row.remove());
+      const attempt = this._pendingSendAttempt;
+      this._pendingSendAttempt = null;
+      if (attempt) {
+        WebChatComposer.applyDraftToUi(this, {
+          text: attempt.text || '',
+          attachments: attempt.attachments || [],
+        });
+      }
+      WebChatComposer.syncSendState(this);
+      return;
+    }
+
     this._clearGenerationSyncTimer();
     this._generationResumeActive = false;
     this._generationNotifyPending = false;
     this._generationHadImages = false;
+    this._pendingSendAttempt = null;
     this.hideProgress();
     this.log?.error('ws', `Ошибка генерации (${code || 'unknown'})`, {
       message,
@@ -2411,6 +2585,7 @@ class ChatApp {
     this._generationResumeActive = false;
     this.streaming = false;
     this._uiActivityStage = null;
+    this._activeSubagents = new Map();
     this._recomputeUiState();
     WebChatComposer.syncSendState(this);
     if (!this.$.userInput.disabled) {
@@ -2640,6 +2815,9 @@ class ChatApp {
     const percentEl = this.streamEl.querySelector('.message-status-percent');
     if (!status || !labelEl) return;
 
+    const pill = status.querySelector('.message-status-pill');
+    if (pill) pill.classList.remove('hidden');
+
     const resolvedLabel = this._resolveProgressLabel(text, opts);
     labelEl.textContent = resolvedLabel;
 
@@ -2673,9 +2851,18 @@ class ChatApp {
   }
 
   hideProgress() {
+    if (this._activeSubagents?.size) {
+      this._renderSubagentStatus();
+      return;
+    }
     if (!this.streamEl) return;
     const status = this.streamEl.querySelector('.message-status');
     if (status) this._setStatusPreview(status, null);
+    const list = status?.querySelector('.message-subagents');
+    if (list) {
+      list.classList.add('hidden');
+      list.replaceChildren();
+    }
     this.streamEl?.classList.remove('has-live-preview');
     status?.classList.add('hidden');
     this.streamEl.classList.remove('is-busy');

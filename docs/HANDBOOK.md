@@ -23,7 +23,7 @@
 6. [Системные промпты (seed)](#6-системные-промпты-seed)  
 7. [Чеклист перед production](#7-чеклист-перед-production)  
 8. [Риски и митигация](#8-риски-и-митигация)  
-9. [AI-агент и tool calling (детально)](#9-ai-агент-и-tool-calling-детально) — в т.ч. [§9.5 Пайплайн img2img](#95-пайплайн-img2img-пресет-img2img)  
+9. [AI-агент и tool calling (детально)](#9-ai-агент-и-tool-calling-детально) — в т.ч. [§9.5 Пайплайн img2img](#95-пайплайн-img2img-пресет-img2img), [§9.6 Субагенты](#96-субагенты-координатор-свёртка-глубина-2)  
 10. [Фронтенд: структура и поведение](#10-фронтенд-структура-и-поведение)  
 11. [REST API: полные контракты](#11-rest-api-полные-контракты)  
 12. [Интеграция с image-gen (192.168.88.16)](#12-интеграция-с-image-gen-1921688816)  
@@ -381,6 +381,10 @@ LLM_TIMEOUT_SEC=300
 SD_WEBUI_URL=http://192.168.88.52:7860
 SD_AUTH_USER=
 SD_AUTH_PASS=
+SD_WEBUI_FLAVOR=auto            # auto|neo|classic; auto = sysinfo / sd-modules
+# Классика (flavor=classic): SD_SAMPLER / SD_STEPS / SD_CFG_SCALE / …
+# Neo+anima: SD_NEO_SAMPLER=ER SDE, SD_NEO_SCHEDULE_TYPE=Beta, SD_NEO_CFG_SCALE=4,
+# SD_NEO_SHIFT=3 → distilled_cfg_scale, SD_NEO_STEPS=32, SD_NEO_NEGATIVE_PROMPT
 REQUEST_TIMEOUT=600             # секунды, запрос к SD
 MCP_TIMEOUT=900                 # должно быть > REQUEST_TIMEOUT
 
@@ -412,6 +416,7 @@ GENERATED_RETENTION_DAYS=30
 - Запуск: фоновый `threading.Thread` (daemon), основной поток — Uvicorn (паттерн из `image-gen/code/app/server.py`).
 - Инструменты v1: `generate_image`, `extract_text`.
 - Инструменты v2 (этап 11): `img2img`, `upscale_images`, `get_gallery`.
+- Инструменты субагентов (007): `spawn_subagent`, `fetch_url`, `search_conversation_documents`, `web_search` — те же in-process handlers, что у чата; чат свой MCP **не** вызывает.
 
 #### Пайплайн сгенерированных изображений (текущая реализация)
 
@@ -443,6 +448,14 @@ user: текст + image (attachment → MediaAsset)
 ```
 
 Пресеты разделены: `image_gen` → только `generate_image`; `img2img` → только `img2img` (+ upscale, gallery). Фильтр tools: `tools_for_preset_slug()` в `agent_orchestrator.py`.
+
+#### Forge Neo на том же `SD_WEBUI_URL` (фича 005)
+
+Оператор меняет программу на машине генерации (A1111/Forge ↔ Forge Neo), URL чата не трогает. `app/integrations/sd_backend.py` кэширует профиль 45 с (`GET /internal/sysinfo` → `Version=neo`; fallback: `sd-modules` 200 и `reload-checkpoint` 404). **Не** вызывать `GET /sdapi/v1/cmd-flags`.
+
+Рецепт (`sd_recipe.py`): neo+anima/Qwen → ER SDE / Beta / CFG 4 / Shift 3 / 32 шага / clip skip 2 / негатив оператора; classic → текущие `SD_*`, без `distilled_cfg_scale`. Omit полей tool = рецепт; явное значение побеждает. Shift в JSON WebUI — `distilled_cfg_scale`. В ход LLM добавляется суффикс `Live SD: …`.
+
+Прогрев: на neo нет `POST /sdapi/v1/reload-checkpoint` (404 ≠ отказ); готовность по непустому `sd_model_checkpoint`. Health (`_probe_sd`): имя **выбранного** чекпоинта, не `sd-models[0]`; при neo `detail` вида `neo · {selected}`. Live-превью — тот же `GET /sdapi/v1/progress`, что в 003.
 
 ### 1.11. Обработка вложений
 
@@ -1096,6 +1109,8 @@ Seed выполнять в `init_db()` только если таблица `pre
 
 ### 9.1. Декларативные определения tools для LLM
 
+Поля `sampler_name` / `scheduler` / `steps` / `cfg_scale` / `shift` / `negative_prompt` в схемах **omit** (нет зашитого Euler a / 22 / CFG 5). `tools_for_preset_slug` копирует схемы и подставляет default живого рецепта. Явное значение от LLM побеждает.
+
 Хранить в `app/integrations/tool_definitions.py`:
 
 ```python
@@ -1366,6 +1381,29 @@ sequenceDiagram
 | 0.75–0.92 | Почти новая картинка при сохранении композиции |
 
 Полный текст инструкций — seed `img2img`, [§16](#16-seed-данные-пресетов-полные-тексты).
+
+### 9.6. Субагенты (координатор, свёртка, глубина 2)
+
+Спека запуска: [`specs/007-llm-subagents/`](../specs/007-llm-subagents/). Наблюдаемость в ленте: [`specs/008-subagent-ui-visibility/`](../specs/008-subagent-ui-visibility/). Ассистент текущей беседы — **координатор** (`subagent_depth=0`): простые вопросы отвечает сам, тяжёлую работу делегирует инструментом `spawn_subagent`. Исполнение — `SubagentRunner` **в том же процессе**; чат не ходит HTTP на собственный MCP `:8091`.
+
+**Изоляция.** Worker стартует с пустой истории: system prompt роли + одно поручение (`task`, опционально `brief` ≤ 2000 символов). Полная лента родителя не копируется. Worker не пишет пузыри user/assistant в чат.
+
+**Свёртка.** В tool-result координатора — JSON `SubagentResult` не длиннее `MAX_SUBAGENT_RESULT_CHARS` (4096): `status`, `summary`, `run_id`, `role`, `depth`, `truncated`, `artifacts`, `quotes` (до трёх). Полный след — только в `subagent_runs.trace_json`, в `history_to_llm_messages` родителя не попадает. Сырой `extract_text` на 50k координатору не отдаётся. Картинки — HTTP URL `/media/asset/…` в артефактах и WS `image` той же беседы; markdown `![](` в тексте ассистента запрещён как и раньше.
+
+**Глубина 2.** `0` = координатор (не строка в `subagent_runs`), `1` = субагент, `2` = специалист (`parent_run_id`). `spawn_subagent` при `depth >= MAX_SUBAGENT_DEPTH` (2) отклоняется без вызова LLM. Живых слотов на ход ≤ `MAX_CONCURRENT_SUBAGENTS` (2); сбой одного run не затирает свёртку соседа. SD по-прежнему `Semaphore(1)` на процесс. Отмена хода (`cancel_event`) каскадом ставит детям `cancelled`.
+
+**Роли worker.** `image` — SD-подмножество пресета родителя (txt2img vs img2img); `document` — `extract_text` + `search_conversation_documents` только своей беседы; `web` — `fetch_url` (SSRF: LAN/loopback запрещены), `web_search` только если задан `WEB_SEARCH_URL`; `general` — `extract_text`, `fetch_url`, и `spawn_subagent` пока depth < max.
+
+**Пресеты координатора** (к набору 002 добавлен `spawn_subagent`): `default`, `image_gen`, `img2img`, `document_analysis`.
+
+**UI / F5.** Компактный статус в пузыре **текущего** ответа (роль + title/stage + «идёт»), без пузырей внутреннего диалога worker (007 FR-014). Live-бейдж заметнее muted-текста. WS без новых type: `subagent_start` / `subagent_progress` / `subagent_done`; `progress.subagents[]` и `connected.subagents` при живых run; черновик хранит `active_subagents`. После `done` / finalize в `content_json.subagents` — постоянная метка (роль, итоговый статус, title/summary); клиент **не прячет** её при settle хода и после F5. При наличии `summary` метка раскрывается (`<details>`), полный `trace_json` в ленту не отдаётся. `GET /messages` сверяет снимок с `subagent_runs` (канон факта); ложный «успех» без строки учёта не показывается. Ключ элемента — `id` (= `subagent_runs.id`), не `run_id`. Кэш `subagents` / `active_subagents` в LLM-историю не уходит.
+
+| Модуль | Роль |
+|--------|------|
+| `app/services/agent/subagent/` | runner, folding, roles, limits, ssrf, prompts, snapshot/reconcile |
+| `app/integrations/tools/handlers.py` | `handle_spawn_subagent`, fetch/search/web |
+| `app/integrations/mcp_server.py` | те же handlers для внешних MCP-клиентов |
+| `static/js/chat.js`, `chat-messages.js`, `chat-ws.js` | live-бейдж, метка истории, dispatch WS |
 
 ---
 
@@ -2196,6 +2234,8 @@ MVP считается готовым после завершения **этап
 | Техдолг audit | [x] | 2026-05-29 | Удалён неиспользуемый `AssistantStreamDraft.discard()` |
 | BACKLOG закрытие | [x] | 2026-05-29 | Спринт P0–P7; ops docs backup/restore; `fetch_models` тест; ToolExecutor API |
 | Техдолг audit | [x] | 2026-05-29 | `AttachmentService.get_by_id`, `MediaService.get_asset`; restore systemctl-first |
+| 007-llm-subagents | [x] | 2026-08-14 | Координатор, свёртка ≤4096, глубина 2, in-process spawn (не MCP self-call); §9.6 |
+| 008-subagent-ui-visibility | [x] | 2026-08-14 | Live-бейдж + постоянная метка `content_json.subagents` (сверка с `subagent_runs`); CSS-зазор user/waiting; §9.6 |
 
 ---
 

@@ -17,12 +17,15 @@ from app.db.models import Attachment, Message, MessageRole
 from app.diag_logging import log_event
 from app.integrations.media_utils import (
     absolute_media_url,
-    asset_llm_media_url,
     asset_media_url,
     parse_asset_id_from_url,
     rewrite_image_url_for_llm,
 )
 from app.public_url import strip_public_base
+from app.services.agent.subagent.snapshot import (
+    CONTENT_KEY_ACTIVE_SUBAGENTS,
+    CONTENT_KEY_SUBAGENTS,
+)
 from app.services.attachment_service import AttachmentService
 from app.services.media_service import MediaService
 from app.services.prompt_macro_service import expand_macro_text, expand_parts_for_llm
@@ -548,6 +551,16 @@ def _image_urls_from_content_json(content_json: dict[str, Any]) -> list[str]:
     return urls
 
 
+_LLM_UI_CACHE_KEYS = frozenset({CONTENT_KEY_SUBAGENTS, CONTENT_KEY_ACTIVE_SUBAGENTS})
+
+
+def _content_json_for_llm(content_json: dict[str, Any] | None) -> dict[str, Any]:
+    """content_json без UI-кэша субагентов (не уходит в контекст модели)."""
+    if not isinstance(content_json, dict):
+        return {}
+    return {k: v for k, v in content_json.items() if k not in _LLM_UI_CACHE_KEYS}
+
+
 def message_to_llm_dict(
     message: Message,
     *,
@@ -556,8 +569,10 @@ def message_to_llm_dict(
     """Преобразовать сохранённое сообщение в формат OpenAI API."""
     macros = alias_to_body or {}
     if message.role == MessageRole.USER:
-        if message.content_json and "parts" in message.content_json:
-            cj = message.content_json if isinstance(message.content_json, dict) else {}
+        cj = _content_json_for_llm(
+            message.content_json if isinstance(message.content_json, dict) else None,
+        )
+        if cj and "parts" in cj:
             parts = deepcopy(cj["parts"])
             parts = inject_wd14_for_llm_dict(parts, cj)
             if macros:
@@ -574,7 +589,9 @@ def message_to_llm_dict(
         return {"role": "user", "content": text}
 
     if message.role == MessageRole.ASSISTANT:
-        cj = message.content_json if isinstance(message.content_json, dict) else {}
+        cj = _content_json_for_llm(
+            message.content_json if isinstance(message.content_json, dict) else None,
+        )
         image_urls = _image_urls_from_content_json(cj) if cj else []
         # Для следующего запроса LLM не передаём `<think>...</think>`.
         text = strip_think_tags(message.content_text or "")

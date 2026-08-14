@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from app.integrations.media_utils import resolve_trusted_generated_source
+from app.integrations.sd_backend import SdBackendProfile
 from app.integrations.sd_tools import img2img
 from app.services.gallery_service import list_generated_images
 
@@ -127,6 +128,17 @@ def test_img2img_auto_dimensions_from_init(monkeypatch: pytest.MonkeyPatch) -> N
 
     monkeypatch.setattr(mod, "get_sd_session", lambda: type("S", (), {"post": fake_post})())
     monkeypatch.setattr(mod, "resolve_sd_webui_url", lambda u=None: "http://test")
+    monkeypatch.setattr(
+        mod,
+        "detect_sd_backend",
+        lambda *_a, **_k: SdBackendProfile(
+            flavor="classic",
+            version="",
+            preset="other",
+            checkpoint="",
+            supports_reload_checkpoint=True,
+        ),
+    )
     monkeypatch.setattr(mod, "save_sd_generated_image", lambda *a, **k: ("out.png", None))
     monkeypatch.setattr(
         mod,

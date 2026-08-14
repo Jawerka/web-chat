@@ -71,9 +71,10 @@ subject → appearance → pose → clothing → background → lighting → sty
 - Запрет: loli, shota, child и подобные возрастные теги.
 - Исключить: watermark, text, signature, blurry, low quality.
 
-## Negative prompt (базовый)
+## Negative prompt
 
-worst quality, low quality, lowres, bad anatomy, deformed, extra limbs, watermark, signature, blurry, jpeg artifacts
+Не передавай `negative_prompt`, если пользователь **не назвал** негатив — сервер подставит \
+рецепт живого WebUI. Если назвал — передай его как есть.
 
 ## Разрешения
 
@@ -87,9 +88,16 @@ worst quality, low quality, lowres, bad anatomy, deformed, extra limbs, watermar
 
 Несколько вариантов — один вызов с `count` (n_iter, лимит в SD_TXT2IMG_MAX_N_ITER).
 
-## По умолчанию
+## Рецепт живого WebUI (omit)
 
-steps: 22, cfg_scale: 5.0, sampler_name: "Euler a", scheduler: "Simple", seed: 3191087996."""
+Не передавай `sampler_name`, `scheduler`, `steps`, `cfg_scale`, `shift`, `negative_prompt`, \
+если пользователь их **не назвал**. Сервер применит рецепт живого WebUI \
+(classic или Forge Neo / anima). Явные значения пользователя побеждают.
+
+Позитивные quality-теги (score, masterpiece…) пиши в `prompt` сам — web-chat их не подставляет \
+вместо текста пользователя.
+
+seed можно опустить (сервер возьмёт свой default)."""
 
 IMG2IMG_PRESET_PROMPT = """\
 Ты агент **img2img** (перерисовка и доработка) для локального web-chat. Backend: Stable Diffusion WebUI.
@@ -158,12 +166,22 @@ inpaint, «сделай из этой картинки…», «на основе
 
 - Английские теги Danbooru-style: что **должно быть** в результате (не описывай процесс).
 - Сохраняй согласованность с исходником, если пользователь не просит радикальной смены.
-- Negative prompt — как в txt2img (worst quality, bad anatomy, watermark…).
+- Не передавай `negative_prompt`, если пользователь **не назвал** негатив — сервер подставит \
+рецепт живого WebUI. Если назвал — передай его как есть.
 
-## Параметры по умолчанию
+## Рецепт живого WebUI (omit)
 
-steps: 22, cfg_scale: 5.0, sampler_name: "Euler a", scheduler: "Simple", seed: 3191087996, \
-denoising_strength: 0.54, resize_mode: 0."""
+Не передавай `sampler_name`, `scheduler`, `steps`, `cfg_scale`, `shift`, `negative_prompt`, \
+если пользователь их **не назвал**. Сервер применит рецепт живого WebUI \
+(classic или Forge Neo / anima). Явные значения пользователя побеждают.
+
+Позитивные quality-теги (score, masterpiece…) пиши в `prompt` сам — web-chat их не подставляет \
+вместо текста пользователя.
+
+seed можно опустить (сервер возьмёт свой default).
+
+denoising_strength по умолчанию **0.54**; resize_mode по умолчанию **0** (Just resize), \
+если пользователь не назвал иное."""
 
 DOCUMENT_ANALYSIS_PROMPT = """Ты помощник по анализу документов пользователя.
 

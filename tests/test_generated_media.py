@@ -32,6 +32,30 @@ def test_save_image_and_thumbnail(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     assert thumb.endswith(".webp")
 
 
+def test_make_thumbnail_creates_thumbs_dir(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """make_thumbnail создаёт thumbs/, если каталога ещё нет."""
+    gen = tmp_path / "gen"
+    thumbs = gen / "thumbs"
+    gen.mkdir()
+    assert not thumbs.exists()
+    monkeypatch.setattr(media_utils, "GENERATED_ROOT", gen)
+    monkeypatch.setattr(media_utils, "GENERATED_THUMB_ROOT", thumbs)
+
+    import base64
+
+    png = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+    )
+    name = media_utils.save_image(png)
+    thumb = media_utils.make_thumbnail(name)
+    assert thumb is not None
+    assert thumbs.is_dir()
+    assert (thumbs / thumb).is_file()
+
+
 @pytest.mark.asyncio
 async def test_serve_generated_file(
     client: AsyncClient,

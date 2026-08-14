@@ -23,6 +23,8 @@ from app.db.models import (
     Preset,
     PromptMacro,
     PromptMacroCategory,
+    SubagentRun,
+    SubagentRunStatus,
     User,
     UserRole,
 )
@@ -69,8 +71,9 @@ class UserRepository:
         login_norm = login.strip().lower()
         slug_val = (slug or login_norm).strip().lower()
         role_val = role.value if isinstance(role, UserRole) else str(role)
-        from app.security.media_encryption import generate_media_token
         from datetime import UTC, datetime
+
+        from app.security.media_encryption import generate_media_token
 
         user = User(
             login=login_norm,
@@ -1341,3 +1344,146 @@ class PromptMacroRepository:
     async def delete(self, macro: PromptMacro) -> None:
         await self._session.delete(macro)
         await self._session.flush()
+
+
+_TASK_MAX_CHARS = 8000
+_IN_PROGRESS_STATUSES = (
+    SubagentRunStatus.QUEUED.value,
+    SubagentRunStatus.RUNNING.value,
+)
+
+
+class SubagentRunRepository:
+    """Запуски субагентов в ходе беседы."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def get_by_id(self, run_id: uuid.UUID) -> SubagentRun | None:
+        return await self._session.get(SubagentRun, run_id)
+
+    async def create(
+        self,
+        *,
+        conversation_id: uuid.UUID,
+        source_user_message_id: uuid.UUID,
+        depth: int,
+        role: str,
+        task: str,
+        brief: str | None = None,
+        parent_run_id: uuid.UUID | None = None,
+        status: str = SubagentRunStatus.QUEUED.value,
+    ) -> SubagentRun:
+        from app.config import settings
+
+        brief_limit = int(settings.max_subagent_brief_chars)
+        clipped_task = task if len(task) <= _TASK_MAX_CHARS else task[:_TASK_MAX_CHARS]
+        clipped_brief = None
+        if brief:
+            clipped_brief = brief if len(brief) <= brief_limit else brief[:brief_limit]
+        run = SubagentRun(
+            conversation_id=conversation_id,
+            source_user_message_id=source_user_message_id,
+            parent_run_id=parent_run_id,
+            depth=depth,
+            role=role,
+            status=status,
+            task=clipped_task,
+            brief=clipped_brief,
+        )
+        self._session.add(run)
+        await self._session.flush()
+        await self._session.refresh(run)
+        return run
+
+    async def update_status(
+        self,
+        run: SubagentRun,
+        status: str,
+        *,
+        result_summary: str | None = None,
+        result_json: dict | None = None,
+        trace_json: dict | None = None,
+        error_message: str | None = None,
+        started_at: datetime | None = None,
+        finished_at: datetime | None = None,
+    ) -> SubagentRun:
+        run.status = status
+        if result_summary is not None:
+            run.result_summary = result_summary
+        if result_json is not None:
+            run.result_json = dict(result_json)
+        if trace_json is not None:
+            run.trace_json = dict(trace_json)
+        if error_message is not None:
+            run.error_message = error_message
+        if started_at is not None:
+            run.started_at = started_at
+        if finished_at is not None:
+            run.finished_at = finished_at
+        await self._session.flush()
+        await self._session.refresh(run)
+        return run
+
+    async def list_by_conversation(
+        self,
+        conversation_id: uuid.UUID,
+    ) -> list[SubagentRun]:
+        """Все запуски беседы одним запросом (порядок created_at; без N+1)."""
+        result = await self._session.execute(
+            select(SubagentRun)
+            .where(SubagentRun.conversation_id == conversation_id)
+            .order_by(SubagentRun.created_at),
+        )
+        return list(result.scalars().all())
+
+    async def list_grouped_by_source_user_message(
+        self,
+        conversation_id: uuid.UUID,
+    ) -> dict[uuid.UUID, list[SubagentRun]]:
+        """Запуски беседы, сгруппированные по source_user_message_id (один SELECT)."""
+        grouped: dict[uuid.UUID, list[SubagentRun]] = {}
+        for run in await self.list_by_conversation(conversation_id):
+            grouped.setdefault(run.source_user_message_id, []).append(run)
+        return grouped
+
+    async def list_by_conversation_and_user_message(
+        self,
+        conversation_id: uuid.UUID,
+        source_user_message_id: uuid.UUID,
+    ) -> list[SubagentRun]:
+        result = await self._session.execute(
+            select(SubagentRun)
+            .where(
+                SubagentRun.conversation_id == conversation_id,
+                SubagentRun.source_user_message_id == source_user_message_id,
+            )
+            .order_by(SubagentRun.created_at),
+        )
+        return list(result.scalars().all())
+
+    async def list_in_progress(
+        self,
+        conversation_id: uuid.UUID,
+        source_user_message_id: uuid.UUID | None = None,
+    ) -> list[SubagentRun]:
+        stmt = select(SubagentRun).where(
+            SubagentRun.conversation_id == conversation_id,
+            SubagentRun.status.in_(_IN_PROGRESS_STATUSES),
+        )
+        if source_user_message_id is not None:
+            stmt = stmt.where(
+                SubagentRun.source_user_message_id == source_user_message_id,
+            )
+        stmt = stmt.order_by(SubagentRun.created_at)
+        result = await self._session.execute(stmt)
+        return list(result.scalars().all())
+
+    async def list_by_parent_run_id(self, parent_run_id: uuid.UUID) -> list[SubagentRun]:
+        result = await self._session.execute(
+            select(SubagentRun)
+            .where(SubagentRun.parent_run_id == parent_run_id)
+            .order_by(SubagentRun.created_at),
+        )
+        return list(result.scalars().all())
+

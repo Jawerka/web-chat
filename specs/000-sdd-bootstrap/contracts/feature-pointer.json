@@ -1,0 +1,14 @@
+{
+  "title": "Указатель активной фичи Spec Kit",
+  "description": "Локальный checkout-state. Не разделять между машинами. Поля английские.",
+  "type": "object",
+  "required": ["feature_directory"],
+  "properties": {
+    "feature_directory": {
+      "type": "string",
+      "description": "Путь относительно корня репозитория",
+      "examples": ["specs/000-sdd-bootstrap"]
+    }
+  },
+  "additionalProperties": false
+}

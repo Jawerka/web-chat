@@ -8,11 +8,22 @@ import io
 import pytest
 
 from app.integrations.img2img_service import normalize_denoising_strengths
+from app.integrations.sd_backend import SdBackendProfile
 from app.services.job_queue import JobCancelled
 
 MINIMAL_PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
 )
+
+
+def _classic_profile() -> SdBackendProfile:
+    return SdBackendProfile(
+        flavor="classic",
+        version="",
+        preset="other",
+        checkpoint="",
+        supports_reload_checkpoint=True,
+    )
 
 
 def test_normalize_denoising_strengths_list() -> None:
@@ -54,6 +65,7 @@ def test_img2img_multiple_denoise_same_init(monkeypatch: pytest.MonkeyPatch) -> 
 
     monkeypatch.setattr(mod, "get_sd_session", lambda: type("S", (), {"post": fake_post})())
     monkeypatch.setattr(mod, "resolve_sd_webui_url", lambda u=None: "http://test")
+    monkeypatch.setattr(mod, "detect_sd_backend", lambda *_a, **_k: _classic_profile())
     monkeypatch.setattr(
         mod,
         "save_sd_generated_image",
@@ -95,7 +107,6 @@ def test_img2img_cancel_check_stops_between_variants(
     def fake_post(*args, **kwargs) -> object:
         nonlocal post_count
         url = args[-1] if args else ""
-        payload = kwargs.get("json") or {}
 
         class Resp:
             def raise_for_status(self) -> None:
@@ -116,6 +127,7 @@ def test_img2img_cancel_check_stops_between_variants(
 
     monkeypatch.setattr(mod, "get_sd_session", lambda: type("S", (), {"post": fake_post})())
     monkeypatch.setattr(mod, "resolve_sd_webui_url", lambda u=None: "http://test")
+    monkeypatch.setattr(mod, "detect_sd_backend", lambda *_a, **_k: _classic_profile())
     monkeypatch.setattr(
         mod,
         "save_sd_generated_image",

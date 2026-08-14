@@ -1,0 +1,14 @@
+{
+  "title": "Событие connected после открытия WS беседы",
+  "description": "Сервер подтверждает канал и отдаёт состояние генерации для resume.",
+  "type": "object",
+  "required": ["type", "conversation_id"],
+  "properties": {
+    "type": { "type": "string", "enum": ["connected"] },
+    "conversation_id": { "type": "string", "description": "UUID беседы" },
+    "in_progress": { "type": "boolean" },
+    "streaming_message_id": { "type": ["string", "null"] },
+    "phase": { "type": ["string", "null"] },
+    "active_tool": { "type": ["string", "null"] }
+  }
+}

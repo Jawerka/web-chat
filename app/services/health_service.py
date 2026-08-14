@@ -184,6 +184,9 @@ async def _probe_llm() -> ServiceProbe:
 
 
 async def _probe_sd() -> ServiceProbe:
+    """Проверка SD: список моделей + selected checkpoint (не models[0]). Без cmd-flags."""
+    from app.integrations.sd_backend import SdBackendProfile, detect_sd_backend_async
+
     base = settings.sd_webui_url.rstrip("/")
     url = f"{base}/sdapi/v1/sd-models"
     auth = None
@@ -206,9 +209,27 @@ async def _probe_sd() -> ServiceProbe:
             )
         models = response.json()
         count = len(models) if isinstance(models, list) else 0
-        title = ""
-        if count and isinstance(models[0], dict):
-            title = str(models[0].get("title") or models[0].get("model_name") or "")[:80]
+
+        profile: SdBackendProfile | None = None
+        try:
+            # detect сам переживает падение sysinfo (fallback classic/neo); cmd-flags не зовёт.
+            profile = await detect_sd_backend_async(base)
+        except Exception as exc:
+            logger.warning("SD backend detect for health: %s", exc)
+
+        selected = ""
+        if profile is not None:
+            selected = (profile.checkpoint or "").strip()
+        if not selected:
+            try:
+                async with httpx.AsyncClient(timeout=5.0) as client:
+                    opt = await client.get(f"{base}/sdapi/v1/options", auth=auth)
+                if opt.is_success:
+                    odata = opt.json() if isinstance(opt.json(), dict) else {}
+                    selected = str(odata.get("sd_model_checkpoint") or "").strip()
+            except httpx.HTTPError:
+                pass
+
         progress_detail = ""
         progress_load: int | None = _latency_load(latency)
         try:
@@ -223,7 +244,19 @@ async def _probe_sd() -> ServiceProbe:
                     progress_detail = f"Генерация: {pct:.0f}%"
         except httpx.HTTPError:
             pass
-        detail = progress_detail or (title or f"{count} checkpoint(ов)")
+
+        flavor = profile.flavor if profile is not None else "classic"
+        version = (profile.version if profile is not None else "") or ""
+        preset = profile.preset if profile is not None else "other"
+        if progress_detail:
+            detail = progress_detail
+        elif flavor == "neo" and selected:
+            detail = f"neo · {selected}"
+        elif selected:
+            detail = selected
+        else:
+            detail = f"{count} checkpoint(ов)"
+
         return ServiceProbe(
             id="sd",
             name="Stable Diffusion",
@@ -232,7 +265,13 @@ async def _probe_sd() -> ServiceProbe:
             detail=detail,
             url=base,
             load_percent=progress_load,
-            extra={"checkpoints": count},
+            extra={
+                "flavor": flavor,
+                "version": version or flavor,
+                "preset": preset,
+                "checkpoint": selected,
+                "checkpoints": count,
+            },
         )
     except httpx.HTTPError as exc:
         latency = (time.perf_counter() - t0) * 1000

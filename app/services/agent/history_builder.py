@@ -19,8 +19,10 @@ from app.db.repositories import (
     PromptMacroRepository,
 )
 from app.diag_logging import log_event
+from app.integrations.sd_recipe import append_live_sd_system_suffix
 from app.services.agent.llm_user_parts import llm_user_parts
 from app.services.agent.rag_injector import apply_macros_and_rag_to_system
+from app.services.agent.subagent.prompts import append_coordinator_delegation
 from app.services.attachment_service import AttachmentService
 from app.services.message_builder import (
     append_img2img_batch_hint,
@@ -59,6 +61,7 @@ async def prepare_conversation_turn(
     document_rag: bool,
     wd_tagger: bool,
     tools_for_preset_slug: Any,
+    sd_webui_url: str | None = None,
 ) -> ConversationTurnPrepareResult:
     """Создать user-сообщение и собрать llm_messages для LLM."""
     conv_repo = ConversationRepository(session)
@@ -72,7 +75,10 @@ async def prepare_conversation_turn(
 
     preset = await preset_repo.get_by_id(conversation.preset_id)
     system_prompt = preset.system_prompt if preset else ""
-    resolved_tools = tools_for_preset_slug(preset.slug if preset else None)
+    resolved_tools = tools_for_preset_slug(
+        preset.slug if preset else None,
+        sd_webui_url=sd_webui_url,
+    )
 
     att_service = AttachmentService(session)
     attachments = await filter_available_image_attachments(
@@ -155,6 +161,8 @@ async def prepare_conversation_turn(
         all_macros=all_macros,
         document_rag=document_rag,
     )
+    system_prompt = append_live_sd_system_suffix(system_prompt, sd_webui_url)
+    system_prompt = append_coordinator_delegation(system_prompt)
 
     history = await msg_repo.list_for_llm(
         conversation_id,
@@ -200,6 +208,7 @@ async def prepare_regenerate_turn_messages(
     llm_text_override: str | None,
     tools_for_preset_slug: Any,
     build_regenerate_user_message: Any,
+    sd_webui_url: str | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]] | None, list[dict[str, Any]] | None, Message]:
     """Подготовить llm_messages для regenerate."""
     conv_repo = ConversationRepository(session)
@@ -223,7 +232,10 @@ async def prepare_regenerate_turn_messages(
 
     preset = await preset_repo.get_by_id(conversation.preset_id)
     system_prompt = preset.system_prompt if preset else ""
-    preset_tools = tools_for_preset_slug(preset.slug if preset else None)
+    preset_tools = tools_for_preset_slug(
+        preset.slug if preset else None,
+        sd_webui_url=sd_webui_url,
+    )
 
     user_parts: list[dict[str, Any]] | str
     if user_message.content_json and "parts" in user_message.content_json:
@@ -252,6 +264,8 @@ async def prepare_regenerate_turn_messages(
         document_rag=document_rag,
         log_prefix="(regenerate) ",
     )
+    system_prompt = append_live_sd_system_suffix(system_prompt, sd_webui_url)
+    system_prompt = append_coordinator_delegation(system_prompt)
 
     history = await msg_repo.list_for_llm(
         conversation_id,

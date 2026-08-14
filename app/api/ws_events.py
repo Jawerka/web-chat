@@ -9,7 +9,7 @@ from typing import Any
 
 from app.api.ws_manager import manager
 from app.db import session as db_session
-from app.services.generation_state import get_generation_state
+from app.services.generation_state import active_subagent_snapshots, get_generation_state
 
 logger = logging.getLogger(__name__)
 
@@ -20,10 +20,21 @@ _LOGS_FLUSH_INTERVAL_SEC = 0.4
 
 async def emit_progress(conversation_id: uuid.UUID, payload: dict[str, Any]) -> None:
     """Прогресс хода: подпись, этап, опционально процент (SD / LLM)."""
-    manager.set_progress(conversation_id, payload)
+    frame = dict(payload)
+    if "subagents" not in frame:
+        try:
+            async with db_session.async_session_factory() as session:
+                frame["subagents"] = await active_subagent_snapshots(
+                    session,
+                    conversation_id,
+                )
+        except Exception:
+            logger.exception("emit_progress: subagents snapshot failed")
+            frame.setdefault("subagents", [])
+    manager.set_progress(conversation_id, frame)
     await manager.send_json(
         conversation_id,
-        {"type": "progress", **payload},
+        {"type": "progress", **frame},
     )
 
 

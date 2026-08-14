@@ -94,6 +94,42 @@ def test_build_payload_has_init_images() -> None:
     assert payload["batch_size"] == 1
     assert payload["send_images"] is True
     assert payload["save_images"] is False
+    assert "distilled_cfg_scale" not in payload
+    assert "override_settings" not in payload
+
+
+def test_build_payload_neo_shift_and_clip_skip() -> None:
+    """shift и clip_skip попадают в payload только если заданы."""
+    req = Img2ImgRequest(
+        prompt="cat",
+        init_image_bytes=b"x",
+        denoising_strength=0.54,
+        shift=3.0,
+        clip_skip=2,
+        sampler_name="ER SDE",
+        scheduler="Beta",
+        steps=32,
+        cfg_scale=4.0,
+    )
+    b64 = encode_init_image_b64(MINIMAL_PNG)
+    payload = build_img2img_payload(req, init_b64=b64, width=512, height=512, seed=42)
+    assert payload["distilled_cfg_scale"] == 3.0
+    assert payload["override_settings"]["CLIP_stop_at_last_layers"] == 2
+    assert payload["init_images"] == [b64]
+
+
+def test_build_payload_classic_shift_none_omits_distilled() -> None:
+    """recipe.shift is None — distilled_cfg_scale не отправлять."""
+    req = Img2ImgRequest(
+        prompt="cat",
+        init_image_bytes=b"x",
+        shift=None,
+        clip_skip=None,
+    )
+    b64 = encode_init_image_b64(MINIMAL_PNG)
+    payload = build_img2img_payload(req, init_b64=b64, width=512, height=512, seed=42)
+    assert "distilled_cfg_scale" not in payload
+    assert "override_settings" not in payload
 
 
 def test_parse_upload_from_url() -> None:

@@ -27,6 +27,7 @@ _TOOL_STAGE: dict[str, str] = {
     "img2img": STAGE_SD_RENDER,
     "upscale_images": STAGE_SD_UPSCALE,
     "extract_text": STAGE_DOC_READ,
+    "search_conversation_documents": STAGE_DOC_READ,
     "get_gallery": STAGE_GALLERY,
 }
 

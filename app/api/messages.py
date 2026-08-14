@@ -11,18 +11,28 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.schemas import AttachmentOut, MessageOut, MessageUpdate
 from app.db.models import MessageRole
-from app.db.repositories import AttachmentRepository, MessageRepository
+from app.db.repositories import (
+    AttachmentRepository,
+    MessageRepository,
+    SubagentRunRepository,
+)
 from app.db.session import get_db
+from app.services.agent.subagent.snapshot import (
+    apply_reconciled_subagents_to_content_json,
+    map_runs_to_first_assistant,
+)
 from app.services.attachment_service import AttachmentService
 from app.services.conversation_access import get_accessible_conversation
-from app.services.request_user import RequestUser, get_request_user
 from app.services.media_service import MediaService
 from app.services.message_builder import build_user_content, strip_img2img_gen_preset_prefix
+from app.services.request_user import RequestUser, get_request_user
 
 router = APIRouter(prefix="/conversations", tags=["messages"])
 
+_CONTENT_JSON_UNSET = object()
 
-def _message_out(m) -> MessageOut:
+
+def _message_out(m, *, content_json: dict | None | object = _CONTENT_JSON_UNSET) -> MessageOut:
     content_text = m.content_text
     if m.role == MessageRole.USER and content_text:
         content_text = strip_img2img_gen_preset_prefix(content_text)
@@ -31,7 +41,7 @@ def _message_out(m) -> MessageOut:
         conversation_id=m.conversation_id,
         role=m.role.value,
         content_text=content_text,
-        content_json=m.content_json,
+        content_json=m.content_json if content_json is _CONTENT_JSON_UNSET else content_json,
         created_at=m.created_at,
     )
 
@@ -69,6 +79,10 @@ async def list_messages(
         limit=limit,
         before_id=before,
     )
+    runs_by_user = await SubagentRunRepository(db).list_grouped_by_source_user_message(
+        conversation_id,
+    )
+    runs_by_assistant = map_runs_to_first_assistant(messages, runs_by_user)
     media = MediaService(db)
     out: list[MessageOut] = []
     for m in messages:
@@ -85,7 +99,15 @@ async def list_messages(
                 content_text=enriched_text if enriched_text is not None else m.content_text,
                 content_json=enriched_json if enriched_json is not None else m.content_json,
             )
-        out.append(_message_out(m))
+        dto_json = m.content_json
+        if m.role == MessageRole.ASSISTANT:
+            dto_json = apply_reconciled_subagents_to_content_json(
+                m.content_json,
+                runs_by_assistant.get(m.id, ()),
+            )
+            out.append(_message_out(m, content_json=dto_json))
+        else:
+            out.append(_message_out(m))
     return out
 
 

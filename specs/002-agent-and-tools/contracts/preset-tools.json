@@ -1,0 +1,27 @@
+{
+  "title": "Фильтр инструментов по пресету",
+  "description": "Какие function names доступны модели в беседе с данным slug.",
+  "type": "object",
+  "properties": {
+    "default": {
+      "type": "array",
+      "items": { "type": "string" },
+      "examples": [["extract_text", "get_gallery"]]
+    },
+    "image_gen": {
+      "type": "array",
+      "items": { "type": "string" },
+      "examples": [["generate_image", "upscale_images", "get_gallery"]]
+    },
+    "img2img": {
+      "type": "array",
+      "items": { "type": "string" },
+      "examples": [["img2img", "upscale_images"]]
+    },
+    "document_analysis": {
+      "type": "array",
+      "items": { "type": "string" },
+      "examples": [["extract_text"]]
+    }
+  }
+}

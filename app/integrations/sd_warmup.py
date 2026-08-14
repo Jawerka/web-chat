@@ -2,18 +2,22 @@
 Прогрев SD WebUI: загрузка checkpoint в VRAM без лишней генерации.
 
 После автовыгрузки API /sd-models может отвечать OK, но img2img падает с 500
-(cuda/cpu mismatch). Прогрев — select checkpoint + reload-checkpoint.
+(cuda/cpu mismatch). Classic: select checkpoint + reload-checkpoint.
+Neo: POST options при смене чекпоинта; reload-checkpoint не вызываем (404).
 """
 
 from __future__ import annotations
 
 import logging
 import time
-from typing import Any
 
 import httpx
 
 from app.config import settings
+from app.integrations.sd_backend import (
+    detect_sd_backend_async,
+    invalidate_sd_backend_cache,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -99,7 +103,7 @@ async def reload_sd_checkpoint(
     base: str,
     auth: tuple[str, str] | None,
 ) -> None:
-    """POST /sdapi/v1/reload-checkpoint — загрузка выбранного checkpoint в VRAM."""
+    """POST /sdapi/v1/reload-checkpoint — загрузка выбранного checkpoint в VRAM (classic)."""
     resp = await client.post(
         f"{base.rstrip('/')}/sdapi/v1/reload-checkpoint",
         auth=auth,
@@ -107,6 +111,20 @@ async def reload_sd_checkpoint(
     )
     resp.raise_for_status()
     logger.info("SD reload-checkpoint OK")
+
+
+def _warmup_fail(base: str, detail: str, cause: BaseException | None = None) -> None:
+    invalidate_sd_backend_cache(base)
+    invalidate_sd_ready_cache(base)
+    hint = (
+        " Перезапустите SD WebUI или переключите checkpoint вручную."
+        if "cuda" in detail.lower() or "cpu" in detail.lower()
+        else ""
+    )
+    msg = f"SD не готов: {detail}.{hint}"
+    if cause is not None:
+        raise RuntimeError(msg) from cause
+    raise RuntimeError(msg)
 
 
 async def run_sd_warmup_load(
@@ -118,33 +136,45 @@ async def run_sd_warmup_load(
     apply_checkpoint: bool = True,
 ) -> None:
     """
-    Загрузить checkpoint в VRAM (options + reload-checkpoint), без txt2img.
+    Загрузить checkpoint в VRAM без txt2img.
+
+    Neo: options (смена чекпоинта) + непустой ``sd_model_checkpoint`` → ready;
+    ``reload-checkpoint`` не вызывается (404 не считается отказом готовности).
+    Classic: options + reload-checkpoint.
 
     Raises:
-        RuntimeError: SD не готов (сеть, HTTP 5xx).
+        RuntimeError: SD не готов (сеть, HTTP 5xx, пустой checkpoint на Neo).
     """
     base = base.rstrip("/")
     title = checkpoint.strip()
     try:
+        profile = await detect_sd_backend_async(base)
         if apply_checkpoint and title:
             await apply_sd_checkpoint(client, base, auth, title)
+
+        if profile.flavor == "neo":
+            selected = await fetch_sd_selected_checkpoint(client, base, auth)
+            if not selected:
+                selected = title
+            if not selected:
+                _warmup_fail(base, "пустой sd_model_checkpoint в options")
+            mark_sd_ready(base, selected)
+            logger.info("SD checkpoint готов (neo): %s", selected)
+            return
+
         await reload_sd_checkpoint(client, base, auth)
         if not title:
             title = await fetch_sd_selected_checkpoint(client, base, auth)
         if title:
             mark_sd_ready(base, title)
         logger.info("SD checkpoint загружен: %s", title or "—")
+    except RuntimeError:
+        raise
     except httpx.HTTPError as exc:
-        invalidate_sd_ready_cache(base)
         detail = str(exc)
         if isinstance(exc, httpx.HTTPStatusError) and exc.response is not None:
             detail = parse_sd_error_body(exc.response)
-        hint = (
-            " Перезапустите SD WebUI или переключите checkpoint вручную."
-            if "cuda" in detail.lower() or "cpu" in detail.lower()
-            else ""
-        )
-        raise RuntimeError(f"SD не готов: {detail}.{hint}") from exc
+        _warmup_fail(base, detail, exc)
 
 
 # Совместимость: старое имя API.

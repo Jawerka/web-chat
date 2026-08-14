@@ -563,7 +563,11 @@ REST: `/api/prompt-macros`, `GET /api/prompt-macros/search?q=`, `POST /api/promp
 
 ### SD по умолчанию
 
-`SD_STEPS`, `SD_SAMPLER`, `SD_SCHEDULE_TYPE`, `SD_CFG_SCALE`, `SD_WIDTH`, `SD_HEIGHT`, `SD_NEGATIVE_PROMPT` — дефолты для инструментов, если модель не передала свои.
+`SD_STEPS`, `SD_SAMPLER`, `SD_SCHEDULE_TYPE`, `SD_CFG_SCALE`, `SD_WIDTH`, `SD_HEIGHT`, `SD_NEGATIVE_PROMPT` — умолчания **классического** WebUI (A1111 / Forge), если tool не передал поле.
+
+На том же `SD_WEBUI_URL` дополнительно поддерживается **Forge Neo** (`Version: neo`). Профиль определяется без смены адреса и без рестарта web-chat (`SD_WEBUI_FLAVOR=auto|neo|classic`, дефолт `auto`: `GET /internal/sysinfo`, запасной hint `sd-modules` + 404 `reload-checkpoint`). Не вызывать `cmd-flags` (на Neo 500).
+
+`SD_NEO_SAMPLER` (ER SDE), `SD_NEO_SCHEDULE_TYPE` (Beta), `SD_NEO_CFG_SCALE` (4), `SD_NEO_SHIFT` (3 → JSON `distilled_cfg_scale`), `SD_NEO_STEPS` (32), `SD_NEO_NEGATIVE_PROMPT` — эталон anima/Qwen. Классические `SD_*` **не** подменять на anima. Omit семплера/шагов/CFG/Shift/негатива в tool = рецепт живого профиля; явное значение побеждает. Прогрев на Neo не зовёт `reload-checkpoint`; health показывает выбранный чекпоинт и метку `neo ·`.
 
 ---
 
@@ -660,8 +664,12 @@ tests/
 | [extensions/sd-webui-web-chat-bridge/README.md](extensions/sd-webui-web-chat-bridge/README.md) | Gallery → SD img2img |
 | [docs/RUNBOOK.md](docs/RUNBOOK.md) | LLM/SD down, диск, gallery→SD, booru extension |
 | [docs/images/](docs/images/) | Скриншоты UI |
+| [specs/README.md](specs/README.md) | Реестр фич SDD (Spec Kit); изменения поведения — spec-first |
+| [AGENTS.md](AGENTS.md) | Эксплуатация стенда и цикл `/speckit-*` для агентов |
 
 При изменении системных промптов: сначала **docs/Sys-prompt.md**, затем `app/db/seed.py` и миграция БД (см. docs/HANDBOOK.md §6).
+
+Поддержка и обновления функционала — Specification-Driven Development: конституция в `specs/memory/constitution.md`, цикл в `.specify/memory/next-steps.md`. HANDBOOK остаётся человеческой «библией» архитектуры.
 
 ---
 
