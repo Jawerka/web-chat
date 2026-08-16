@@ -86,6 +86,59 @@ def test_sysinfo_version_neo(monkeypatch: pytest.MonkeyPatch) -> None:
     assert not any("cmd-flags" in u for u in calls)
 
 
+def test_sysinfo_version_neo_with_build(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Живой Forge Neo отдаёт Version «neo 2.28», не ровно «neo»."""
+    monkeypatch.setattr(sd_backend.settings, "sd_webui_flavor", "auto")
+
+    def handler(method: str, url: str) -> _FakeResponse:
+        if url.endswith("/internal/sysinfo"):
+            return _FakeResponse(200, {"Version": "neo 2.28"})
+        if url.endswith("/sdapi/v1/options"):
+            return _FakeResponse(
+                200,
+                {
+                    "sd_model_checkpoint": "novaFurryXL_ilV180A.safetensors",
+                    "forge_preset": "",
+                },
+            )
+        raise AssertionError(f"unexpected {method} {url}")
+
+    calls = _install_client(monkeypatch, handler)
+    profile = detect_sd_backend(BASE)
+    assert profile.flavor == "neo"
+    assert profile.version == "neo 2.28"
+    assert profile.preset == "other"
+    assert profile.supports_reload_checkpoint is False
+    assert not any("reload-checkpoint" in u for u in calls)
+    assert not any("sd-modules" in u for u in calls)
+
+
+def test_stale_forge_preset_anima_ignored_for_xl_checkpoint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """forge_preset=anima при novaFurryXL не даёт preset=anima (чекпоинт важнее)."""
+    monkeypatch.setattr(sd_backend.settings, "sd_webui_flavor", "auto")
+
+    def handler(method: str, url: str) -> _FakeResponse:
+        if url.endswith("/internal/sysinfo"):
+            return _FakeResponse(200, {"Version": "neo 2.28"})
+        if url.endswith("/sdapi/v1/options"):
+            return _FakeResponse(
+                200,
+                {
+                    "sd_model_checkpoint": "novaFurryXL_ilV180A.safetensors [56d4db7a9e]",
+                    "forge_preset": "anima",
+                },
+            )
+        raise AssertionError(f"unexpected {method} {url}")
+
+    _install_client(monkeypatch, handler)
+    profile = detect_sd_backend(BASE)
+    assert profile.flavor == "neo"
+    assert profile.preset == "other"
+    assert "novaFurry" in profile.checkpoint
+
+
 def test_fallback_sd_modules_reload_404(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(sd_backend.settings, "sd_webui_flavor", "auto")
 

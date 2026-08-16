@@ -56,5 +56,5 @@ Init img2img по-прежнему закрепляет сервер (003). В L
 1. Один URL → один актуальный профиль; смена программы на хосте SD подхватывается после истечения TTL без рестарта web-chat.
 2. `flavor=classic` ⇒ в теле генерации нет `distilled_cfg_scale`.
 3. `flavor=neo` + рецепт anima ⇒ Shift уходит, даже если LLM не передал `shift`.
-4. Модули WebUI (VAE, text encoder) не являются полями web-chat и не сбрасываются.
+4. Модули WebUI (VAE, text encoder): web-chat **не заливает** файлы на диск SD. Перед txt2img/img2img на Neo при рассинхроне (XL-чекпоинт + активные qwen-модули или наоборот) выставляет `forge_additional_modules` из слота самого WebUI (`forge_additional_modules_xl` / `_anima`).
 5. Профиль и рецепт не пишутся в Postgres/SQLite.

@@ -58,17 +58,29 @@ def invalidate_sd_backend_cache(base_url: str | None = None) -> None:
     _cache.pop(_normalize_url(base_url), None)
 
 
+def checkpoint_looks_like_anima(checkpoint: str) -> bool:
+    """Имя чекпоинта указывает на anima/Qwen (без учёта регистра)."""
+    ck = (checkpoint or "").casefold()
+    return "anima" in ck or "qwen" in ck
+
+
 def _resolve_preset(
     flavor: Flavor,
     *,
     forge_preset: str,
     checkpoint: str,
 ) -> Preset:
+    """
+    Пресет anima только по имени чекпоинта.
+
+    Устаревший ``forge_preset=anima`` при SDXL/XL-чекпоинте (novaFurry и т.п.)
+    не побеждает — иначе ER SDE/Shift и чужие Qwen-модули ломают decode.
+    ``forge_preset`` оставлен в сигнатуре для совместимости вызовов.
+    """
+    _ = forge_preset
     if flavor != "neo":
         return "other"
-    fp = (forge_preset or "").casefold()
-    ck = (checkpoint or "").casefold()
-    if fp == "anima" or "anima" in ck or "qwen" in ck:
+    if checkpoint_looks_like_anima(checkpoint):
         return "anima"
     return "other"
 
@@ -80,6 +92,12 @@ def _parse_sysinfo_version(data: Any) -> str:
     if raw is None:
         raw = data.get("version")
     return str(raw or "").strip()
+
+
+def _version_looks_like_neo(version: str) -> bool:
+    """Контракт: Version ≈ neo (без регистра). Совпадает «neo» и «neo 2.28»."""
+    first = (version or "").strip().casefold().split(None, 1)
+    return bool(first) and first[0] == "neo"
 
 
 def _options_checkpoint_preset(options: dict[str, Any]) -> tuple[str, str]:
@@ -129,7 +147,7 @@ def _detect_flavor_sync(
         resp = client.get(f"{base}/internal/sysinfo", auth=auth)
         if resp.status_code == 200:
             version = _parse_sysinfo_version(resp.json())
-            if version.casefold() == "neo":
+            if _version_looks_like_neo(version):
                 return "neo", version
             if version:
                 return "classic", version
@@ -172,7 +190,7 @@ async def _detect_flavor_async(
         resp = await client.get(f"{base}/internal/sysinfo", auth=auth)
         if resp.status_code == 200:
             version = _parse_sysinfo_version(resp.json())
-            if version.casefold() == "neo":
+            if _version_looks_like_neo(version):
                 return "neo", version
             if version:
                 return "classic", version

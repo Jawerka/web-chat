@@ -13,6 +13,10 @@
 
 Не вызывать `GET /sdapi/v1/cmd-flags` (на Neo 500).
 
+Пресет `anima` | `other`: при `flavor=neo` — только если имя `sd_model_checkpoint` содержит `anima` или `qwen` (без регистра). Устаревший `forge_preset=anima` при XL-чекпоинте **не** даёт `anima`.
+
+Перед `txt2img` / `img2img` на Neo: если активные `forge_additional_modules` противоречат чекпоинту (XL + qwen или anima без qwen), `POST /sdapi/v1/options` с `forge_additional_modules` из слота WebUI (`forge_additional_modules_xl` / `forge_additional_modules_anima`). Файлы на диск SD не заливаются.
+
 ## Генерация
 
 Тот же URL, что в 003: `POST {SD_WEBUI_URL}/sdapi/v1/txt2img` и `.../img2img`.

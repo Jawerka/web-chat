@@ -16,9 +16,9 @@
 
 ## Решение: когда применять эталон anima
 
-- **Decision**: рецепт оператора (ER SDE / Beta / CFG 4 / Shift 3 / 32 шага / clip skip 2 / негатив из карточки) применяется, если flavor=`neo` **и** (`forge_preset` из options = `anima` **или** имя выбранного чекпоинта содержит `anima` или `qwen`, без учёта регистра). Иначе при `neo` всё равно передаём Shift (см. ниже), но не подменяем семплер/шаги на ER SDE. При `classic` — текущие `SD_SAMPLER` / `SD_SCHEDULE_TYPE` / `SD_CFG_SCALE` / `SD_STEPS` / `SD_NEGATIVE_PROMPT`, **без** поля Shift.
-- **Rationale**: FR-003 привязан к Neo+anima/Qwen; FR-006 запрещает навязывать Shift классике. На стенде `forge_preset=anima`, checkpoint `animaOfficial_preview3Base`.
-- **Alternatives considered**: всегда anima при любом Neo (сломает Flux/SDXL на Neo); таблица всех `forge_preset` (избыточно для LAN).
+- **Decision**: рецепт оператора (ER SDE / Beta / CFG 4 / Shift 3 / 32 шага / clip skip 2 / негатив из карточки) применяется, если flavor=`neo` **и** имя выбранного чекпоинта содержит `anima` или `qwen` (без учёта регистра). Устаревший `forge_preset=anima` при XL/SDXL-чекпоинте (например `novaFurryXL`) **не** даёт preset=`anima`. Иначе при `neo` всё равно передаём Shift (см. ниже), но не подменяем семплер/шаги на ER SDE. При `classic` — текущие `SD_SAMPLER` / `SD_SCHEDULE_TYPE` / `SD_CFG_SCALE` / `SD_STEPS` / `SD_NEGATIVE_PROMPT`, **без** поля Shift.
+- **Rationale**: FR-003 привязан к Neo+anima/Qwen по **фактическому** чекпоинту; на стенде `disable_modules_auto_swap` оставлял Qwen VAE на XL → cyan PNG. Имя чекпоинта надёжнее UI-preset.
+- **Alternatives considered**: всегда anima при любом Neo (сломает Flux/SDXL на Neo); доверять только `forge_preset` (ломает при stale preset + auto-swap off).
 
 ## Решение: куда встроить Shift
 

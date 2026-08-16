@@ -75,6 +75,10 @@ def _capture_txt2img(
     with (
         patch("app.integrations.sd_tools.detect_sd_backend", return_value=profile),
         patch("app.integrations.sd_tools.get_sd_session", return_value=mock_session),
+        patch(
+            "app.integrations.sd_tools.sync_neo_modules_for_checkpoint",
+            return_value=False,
+        ),
     ):
         result = generate_image("a cat", **kwargs)  # type: ignore[arg-type]
     return result, captured
@@ -194,6 +198,10 @@ def _capture_img2img(
     with (
         patch("app.integrations.sd_tools.detect_sd_backend", return_value=profile),
         patch("app.integrations.sd_tools.get_sd_session", return_value=mock_session),
+        patch(
+            "app.integrations.sd_tools.sync_neo_modules_for_checkpoint",
+            return_value=False,
+        ),
     ):
         result = img2img(
             "edit cat",
@@ -297,6 +305,59 @@ def test_img2img_classic_legacy_defaults(
     assert payload["steps"] == settings.sd_steps
     assert payload["negative_prompt"] == settings.sd_negative_prompt
     assert "distilled_cfg_scale" not in payload
+
+
+def test_generate_image_syncs_modules_before_txt2img(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """При mismatch модулей sync вызывается до txt2img; после sync — повторный detect."""
+    gen_dir = Path(tmp_path) / "generated"
+    thumb_dir = gen_dir / "thumbs"
+    gen_dir.mkdir(exist_ok=True)
+    thumb_dir.mkdir(exist_ok=True)
+    monkeypatch.setattr(media_utils, "GENERATED_ROOT", gen_dir)
+    monkeypatch.setattr(media_utils, "GENERATED_THUMB_ROOT", thumb_dir)
+
+    xl_profile = SdBackendProfile(
+        flavor="neo",
+        version="neo 2.28",
+        preset="other",
+        checkpoint="novaFurryXL_ilV180A.safetensors",
+        supports_reload_checkpoint=False,
+    )
+    detect_calls = {"n": 0}
+
+    def fake_detect(_url: str) -> SdBackendProfile:
+        detect_calls["n"] += 1
+        return xl_profile
+
+    def fake_post(url: str, json: dict | None = None, **_kw: object) -> MagicMock:
+        resp = MagicMock()
+        resp.raise_for_status = MagicMock()
+        resp.status_code = 200
+        if json is not None and "txt2img" in str(url):
+            resp.json.return_value = {"images": [MINIMAL_PNG_B64]}
+        else:
+            resp.json.return_value = {"info": ""}
+        return resp
+
+    mock_session = MagicMock()
+    mock_session.post.side_effect = fake_post
+    sync_mock = MagicMock(return_value=True)
+
+    with (
+        patch("app.integrations.sd_tools.detect_sd_backend", side_effect=fake_detect),
+        patch("app.integrations.sd_tools.get_sd_session", return_value=mock_session),
+        patch(
+            "app.integrations.sd_tools.sync_neo_modules_for_checkpoint",
+            sync_mock,
+        ),
+    ):
+        generate_image("a cat", width=768, height=768)
+
+    sync_mock.assert_called_once()
+    assert detect_calls["n"] == 2
 
 
 def test_format_gallery_list_empty() -> None:

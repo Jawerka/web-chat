@@ -46,6 +46,7 @@ from app.integrations.sd_backend import (
 from app.integrations.sd_batch import SD_BATCH_SIZE, clamp_txt2img_n_iter
 from app.integrations.sd_filename import extract_seed_from_parameters, save_sd_generated_image
 from app.integrations.sd_http import SdUnavailableError, sd_post_json
+from app.integrations.sd_modules_sync import sync_neo_modules_for_checkpoint
 from app.integrations.sd_recipe import SdRecipe, resolve_sd_recipe
 from app.integrations.sd_warmup import invalidate_sd_ready_cache
 from app.services.job_queue import JobCancelled
@@ -97,17 +98,10 @@ def generate_image(
     """
     t0 = time.monotonic()
     sd_base = resolve_sd_webui_url(sd_webui_url)
-    try:
-        profile = detect_sd_backend(sd_base)
-    except Exception as exc:
-        logger.warning("SD backend detect failed, classic recipe: %s", exc)
-        profile = SdBackendProfile(
-            flavor="classic",
-            version="",
-            preset="other",
-            checkpoint="",
-            supports_reload_checkpoint=True,
-        )
+    profile = _detect_sd_profile(sd_base)
+    session = get_sd_session()
+    if sync_neo_modules_for_checkpoint(session, sd_base, profile):
+        profile = _detect_sd_profile(sd_base)
     recipe = resolve_sd_recipe(
         profile,
         {
@@ -170,7 +164,6 @@ def generate_image(
             "CLIP_stop_at_last_layers": recipe.clip_skip,
         }
 
-    session = get_sd_session()
     url = f"{sd_base}/sdapi/v1/txt2img"
     try:
         resp = sd_post_json(
@@ -504,6 +497,8 @@ def img2img(
 
     sd_base = resolve_sd_webui_url(sd_webui_url)
     profile = _detect_sd_profile(sd_base)
+    if sync_neo_modules_for_checkpoint(get_sd_session(), sd_base, profile):
+        profile = _detect_sd_profile(sd_base)
     recipe = resolve_sd_recipe(
         profile,
         {
