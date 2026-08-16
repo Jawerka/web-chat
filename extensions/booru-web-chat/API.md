@@ -13,24 +13,38 @@
 
 ---
 
-## Общий поток (текущая реализация v1.0.2)
+## Общий поток (реализация v1.0.3)
 
 ```text
 Клик по иконке расширения
   │
   ├─ inject.js на вкладке booru
-  │    extractPage() → tags, imageUrl, text, pageUrl
+  │    extractPage() → tags, imageUrl|null, text, pageUrl
   │    clipboard ← text (отсортированные теги через ", ")
   │
-  ├─ executeScript на той же вкладке
-  │    fetch(imageUrl) → base64 + mime   ← Referer = страница поста
-  │
-  ├─ background.js
-  │    Cookie: webchat_session (chrome.cookies)
+  ├─ если imageUrl:
+  │    executeScript: fetch(imageUrl) → base64 + mime
   │    POST multipart → /api/conversations/from-image
+  │    при ошибке download/API → fallback tags-only
   │
-  └─ chrome.tabs.create(baseUrl + chat_url)
+  ├─ иначе (или fallback):
+  │    POST JSON → /api/conversations  { text, title, preset_slug }
+  │
+  └─ chrome.tabs.create(baseUrl + chat_url)  (если auth via tab)
 ```
+
+### Превью video-поста
+
+Порядок кандидатов (video URL `.mp4`/`.webm`/… отбрасываются):
+
+| Приоритет | Источник |
+|-----------|----------|
+| 1 | `#image` / `#image-display` / site-specific |
+| 2 | `video#gelcomVideoPlayer[poster]`, любой `video[poster]` |
+| 3 | `meta[property="og:image"]` |
+| 4 | `link[rel="image_src"]`, twitter:image |
+
+Canvas-захват кадра из `<video>` **не** используется (CORS CDN).
 
 **Почему не JSON с `image.url`:** CDN booru/reddit часто отдаёт **403** без Referer со страницы поста. Сервер web-chat и service worker расширения не имеют этого Referer. Загрузка только из **tab context** booru.
 
@@ -55,7 +69,7 @@
 
 ---
 
-### Multipart (используется расширением)
+### Multipart (ветка с картинкой)
 
 Поля формы:
 
@@ -99,6 +113,28 @@ const res = await fetch("http://192.168.88.44:8090/api/conversations/from-image"
 ```
 
 **Важно:** для `FormData` **не** задавайте `Content-Type` вручную — браузер добавит boundary.
+
+---
+
+### Tags-only (video без превью или ошибка download)
+
+`POST /api/conversations` — та же схема, что создание беседы из UI ([`ConversationCreate`](../../app/api/schemas.py)):
+
+```http
+POST /api/conversations
+Content-Type: application/json
+Cookie: webchat_session=...
+
+{
+  "title": "Новая беседа",
+  "text": "tag1, tag2, tag3",
+  "preset_slug": "img2img"
+}
+```
+
+Ответ `201` включает `conversation_id`, `chat_url`, `composer_text`; `attachments` пустой.
+
+Расширение использует тот же auth-path, что и from-image (direct fetch без cookie / via web-chat tab с `credentials: "include"`).
 
 ---
 
@@ -289,7 +325,7 @@ globalThis.__booruWebChat.extractPage()
   count: 42,              // число тегов
   text: "a, b, c",        // formatTags(tags) — в clipboard и в API text
   tags: ["a", "b", "c"],  // сырой массив
-  imageUrl: "https://…",  // абсолютный URL
+  imageUrl: "https://…",  // абсолютный URL превью или null (tags-only)
   pageUrl: "https://e621.net/posts/123"
 }
 ```
@@ -298,18 +334,20 @@ globalThis.__booruWebChat.extractPage()
 
 ```javascript
 { ok: false, error: "No tags found on this page" }
-{ ok: false, error: "No image found on this page" }
 ```
+
+Отсутствие картинки — **не** ошибка: `ok: true` с `imageUrl: null`.
 
 ### Extractors
 
 | Модуль | Теги | Картинка |
 |--------|------|----------|
-| [`src/extractors/e621.js`](src/extractors/e621.js) | `#tag-list .tag-list-item[data-name]` | см. [`images.js`](src/extractors/images.js) |
-| [`src/extractors/rule34.js`](src/extractors/rule34.js) | `#tag-sidebar li.tag a` | `#image` src |
+| [`src/extractors/e621.js`](src/extractors/e621.js) | `#tag-list .tag-list-item[data-name]` | og / download / `#image` + video preview fallbacks |
+| [`src/extractors/rule34.js`](src/extractors/rule34.js) | `#tag-sidebar li.tag a` | `#image`, иначе poster / og:image (не `.mp4`) |
 | [`src/extractors/reddit.js`](src/extractors/reddit.js) | post title, `r/subreddit`, flair | `shreddit-post` / `content-href`, srcset |
-| [`src/extractors/derpibooru.js`](src/extractors/derpibooru.js) | hidden `#tags-form_old_tag_input` или `.tag[data-tag-name]` | `#image-display`; `/medium.` → `/full.` |
-| [`src/extractors/generic.js`](src/extractors/generic.js) | fallback | `#image` / `picture img` |
+| [`src/extractors/derpibooru.js`](src/extractors/derpibooru.js) | hidden `#tags-form_old_tag_input` или `.tag[data-tag-name]` | `#image-display`; `/medium.` → `/full.`; иначе poster/og |
+| [`src/extractors/generic.js`](src/extractors/generic.js) | fallback | `#image` / `picture img` + preview fallbacks |
+| [`src/extractors/images.js`](src/extractors/images.js) | — | `isVideoUrl`, `pickBestUrl`, общие preview fallbacks |
 
 Формат тегов: [`src/format.js`](src/format.js) — dedupe, sort `localeCompare`, join `", "`.
 
@@ -337,13 +375,14 @@ UI web-chat при загрузке читает `composer_draft_text` и pendin
 
 ---
 
-## Связанные endpoint (не вызываются расширением)
+## Связанные endpoint
 
 | Endpoint | Зачем знать |
 |----------|-------------|
 | `POST /api/auth/login` | получить cookie вручную для curl |
 | `GET /api/auth/me` | проверить сессию |
 | `GET /api/config` | публичные лимиты, URLs |
+| `POST /api/conversations` | tags-only ветка расширения (composer без картинки) |
 | `POST /api/sd-bridge/import` | другой сценарий (галерея → SD WebUI), **не** этот плагин |
 
 ---
@@ -385,6 +424,8 @@ npm test           # vitest, ref HTML: ../../tag-copy/ref/
 
 - [ ] Cookie читается через `chrome.cookies`, не `credentials: 'include'`
 - [ ] Изображение booru качается в **tab context**, не из service worker
+- [ ] Video URL (`.mp4`/`.webm`) не передаются как `image`
+- [ ] Нет превью → `POST /api/conversations` (tags-only), не badge `!`
 - [ ] Multipart: не задавать `Content-Type` вручную
 - [ ] `text` ≤ 100 000 символов (лимит schema)
 - [ ] `image.url` в JSON — только если уверены, что CDN не требует Referer
@@ -395,4 +436,4 @@ npm test           # vitest, ref HTML: ../../tag-copy/ref/
 
 ## Версия документа
 
-Соответствует расширению **v1.0.2** (`manifest.json`). При смене контракта обновите этот файл и секцию API в [`README.md`](README.md).
+Соответствует расширению **v1.0.3** (`manifest.json`). При смене контракта обновите этот файл и секцию API в [`README.md`](README.md).

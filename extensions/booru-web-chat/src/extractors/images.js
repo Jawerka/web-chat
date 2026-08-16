@@ -20,6 +20,20 @@ function toAbsoluteUrl(doc, url) {
  * @param {string} url
  * @returns {boolean}
  */
+export function isVideoUrl(url) {
+  if (!url || typeof url !== "string") return false;
+  try {
+    const path = new URL(url, "https://example.invalid").pathname.toLowerCase();
+    return /\.(mp4|webm|mkv|mov|m4v|avi)$/i.test(path);
+  } catch {
+    return /\.(mp4|webm|mkv|mov|m4v|avi)(\?|#|$)/i.test(url);
+  }
+}
+
+/**
+ * @param {string} url
+ * @returns {boolean}
+ */
 function isLowResUrl(url) {
   return /\/(preview|sample)\//i.test(url);
 }
@@ -29,9 +43,36 @@ function isLowResUrl(url) {
  * @returns {string | null}
  */
 function pickBestUrl(candidates) {
-  const valid = candidates.filter((value) => typeof value === "string" && value.length > 0);
+  const valid = candidates.filter(
+    (value) => typeof value === "string" && value.length > 0 && !isVideoUrl(value)
+  );
   const full = valid.filter((url) => !isLowResUrl(url));
   return full[0] || valid[0] || null;
+}
+
+/**
+ * Static preview candidates shared across sites (video posts often lack #image).
+ * @param {Document} doc
+ * @returns {Array<string | null>}
+ */
+function previewFallbacks(doc) {
+  const gelcomPoster = doc
+    .querySelector("video#gelcomVideoPlayer")
+    ?.getAttribute("poster");
+  const anyPoster = doc.querySelector("video[poster]")?.getAttribute("poster");
+  const og = doc.querySelector('meta[property="og:image"]')?.getAttribute("content");
+  const imageSrc = doc.querySelector('link[rel="image_src"]')?.getAttribute("href");
+  const twitter = doc
+    .querySelector('meta[name="twitter:image"], meta[property="twitter:image"]')
+    ?.getAttribute("content");
+
+  return [
+    toAbsoluteUrl(doc, gelcomPoster),
+    toAbsoluteUrl(doc, anyPoster),
+    toAbsoluteUrl(doc, og),
+    toAbsoluteUrl(doc, imageSrc),
+    toAbsoluteUrl(doc, twitter),
+  ];
 }
 
 /**
@@ -47,6 +88,7 @@ export function extractE621Image(doc) {
     toAbsoluteUrl(doc, og),
     toAbsoluteUrl(doc, download),
     toAbsoluteUrl(doc, img),
+    ...previewFallbacks(doc),
   ]);
 }
 
@@ -56,7 +98,7 @@ export function extractE621Image(doc) {
  */
 export function extractRule34Image(doc) {
   const img = doc.querySelector("#image")?.getAttribute("src");
-  return toAbsoluteUrl(doc, img);
+  return pickBestUrl([toAbsoluteUrl(doc, img), ...previewFallbacks(doc)]);
 }
 
 /**
@@ -67,13 +109,17 @@ export function extractDerpibooruImage(doc) {
   let src =
     doc.querySelector("#image-display")?.getAttribute("src") ||
     doc.querySelector("picture img")?.getAttribute("src");
-  if (!src) return null;
 
-  let url = toAbsoluteUrl(doc, src);
+  let url = src ? toAbsoluteUrl(doc, src) : null;
+  if (url && isVideoUrl(url)) {
+    url = null;
+  }
   if (url && /\/medium\./i.test(url)) {
     url = url.replace(/\/medium\./i, "/full.");
   }
-  return url;
+  if (url) return url;
+
+  return pickBestUrl(previewFallbacks(doc));
 }
 
 /**
@@ -84,7 +130,7 @@ export function extractGenericImage(doc) {
   const img =
     doc.querySelector("#image")?.getAttribute("src") ||
     doc.querySelector("picture img")?.getAttribute("src");
-  return toAbsoluteUrl(doc, img);
+  return pickBestUrl([toAbsoluteUrl(doc, img), ...previewFallbacks(doc)]);
 }
 
 /** @type {{ match: RegExp, extract: (doc: Document) => string | null }[]} */

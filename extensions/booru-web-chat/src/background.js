@@ -126,34 +126,6 @@ async function hasSessionCookie(baseUrl) {
 }
 
 /**
- * @param {string} apiBase
- * @param {{ text: string, title: string, presetSlug: string, base64: string, mime: string, filename: string }} payload
- */
-async function createChatDirect(apiBase, payload) {
-  const form = new FormData();
-  form.append("text", payload.text);
-  form.append("title", payload.title);
-  form.append("preset_slug", payload.presetSlug);
-  form.append("image", base64ToBlob(payload.base64, payload.mime), payload.filename);
-
-  const res = await fetch(`${apiBase}/api/conversations/from-image`, {
-    method: "POST",
-    body: form,
-  });
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    if (res.status === 401) {
-      throw new Error(
-        `Web-chat requires login (${apiBase}) — sign in in this browser, or disable AUTH on the server`
-      );
-    }
-    const detail = typeof body.detail === "string" ? body.detail : `HTTP ${res.status}`;
-    throw new Error(detail);
-  }
-  return body;
-}
-
-/**
  * @param {string} baseUrl
  * @returns {Promise<chrome.tabs.Tab | undefined>}
  */
@@ -200,12 +172,77 @@ function waitForTabLoad(tabId) {
 }
 
 /**
+ * Ensure a web-chat tab exists for same-origin credentialed fetch.
+ * @param {string} baseUrl
+ * @returns {Promise<{ tabId: number, helperTabId: number | null }>}
+ */
+async function ensureWebChatTab(baseUrl) {
+  let webChatTab = await findWebChatTab(baseUrl);
+  let helperTabId = null;
+  if (!webChatTab?.id) {
+    webChatTab = await chrome.tabs.create({
+      url: `${baseUrl}/`,
+      active: false,
+    });
+    helperTabId = webChatTab.id ?? null;
+    if (!helperTabId) {
+      throw new Error("Failed to open web-chat tab for authenticated request");
+    }
+    await waitForTabLoad(helperTabId);
+  }
+  return { tabId: webChatTab.id, helperTabId };
+}
+
+/**
+ * @param {number} status
+ * @param {string} apiBase
+ * @param {unknown} body
+ * @param {"image" | "tags"} kind
+ */
+function throwApiError(status, apiBase, body, kind) {
+  if (status === 401) {
+    const hint =
+      kind === "image"
+        ? `Not logged in to web-chat (${apiBase}) — open web-chat in this browser and sign in first`
+        : `Web-chat requires login (${apiBase}) — sign in in this browser, or disable AUTH on the server`;
+    throw new Error(hint);
+  }
+  const detail =
+    typeof body === "object" && body && "detail" in body && typeof body.detail === "string"
+      ? body.detail
+      : `HTTP ${status}`;
+  throw new Error(detail);
+}
+
+/**
+ * @param {string} apiBase
+ * @param {{ text: string, title: string, presetSlug: string, base64: string, mime: string, filename: string }} payload
+ */
+async function createChatFromImageDirect(apiBase, payload) {
+  const form = new FormData();
+  form.append("text", payload.text);
+  form.append("title", payload.title);
+  form.append("preset_slug", payload.presetSlug);
+  form.append("image", base64ToBlob(payload.base64, payload.mime), payload.filename);
+
+  const res = await fetch(`${apiBase}/api/conversations/from-image`, {
+    method: "POST",
+    body: form,
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throwApiError(res.status, apiBase, body, "image");
+  }
+  return body;
+}
+
+/**
  * Same-origin fetch from a web-chat tab so the session cookie is sent.
  * @param {number} tabId
  * @param {string} apiBase
  * @param {{ text: string, title: string, presetSlug: string, base64: string, mime: string, filename: string }} payload
  */
-async function createChatViaTab(tabId, apiBase, payload) {
+async function createChatFromImageViaTab(tabId, apiBase, payload) {
   const [result] = await chrome.scripting.executeScript({
     target: { tabId },
     func: async (base, data) => {
@@ -234,16 +271,87 @@ async function createChatViaTab(tabId, apiBase, payload) {
 
   const data = result?.result;
   if (!data?.ok) {
-    if (data?.status === 401) {
-      throw new Error(
-        `Not logged in to web-chat (${apiBase}) — open web-chat in this browser and sign in first`
-      );
-    }
-    const detail = typeof data?.body?.detail === "string" ? data.body.detail : `HTTP ${data?.status ?? "?"}`;
-    throw new Error(detail);
+    throwApiError(data?.status ?? 0, apiBase, data?.body, "image");
+  }
+  return data.body;
+}
+
+/**
+ * @param {string} apiBase
+ * @param {{ text: string, title: string, presetSlug: string }} payload
+ */
+async function createChatTagsOnlyDirect(apiBase, payload) {
+  const res = await fetch(`${apiBase}/api/conversations`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      text: payload.text,
+      title: payload.title,
+      preset_slug: payload.presetSlug,
+    }),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throwApiError(res.status, apiBase, body, "tags");
+  }
+  return body;
+}
+
+/**
+ * @param {number} tabId
+ * @param {string} apiBase
+ * @param {{ text: string, title: string, presetSlug: string }} payload
+ */
+async function createChatTagsOnlyViaTab(tabId, apiBase, payload) {
+  const [result] = await chrome.scripting.executeScript({
+    target: { tabId },
+    func: async (base, data) => {
+      const res = await fetch(`${base}/api/conversations`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+        body: JSON.stringify({
+          text: data.text,
+          title: data.title,
+          preset_slug: data.presetSlug,
+        }),
+      });
+      const body = await res.json().catch(() => ({}));
+      return { ok: res.ok, status: res.status, body };
+    },
+    args: [apiBase, payload],
+  });
+
+  const data = result?.result;
+  if (!data?.ok) {
+    throwApiError(data?.status ?? 0, apiBase, data?.body, "tags");
+  }
+  return data.body;
+}
+
+/**
+ * @param {string} baseUrl
+ * @param {(tabId: number) => Promise<Record<string, unknown>>} viaTab
+ * @param {() => Promise<Record<string, unknown>>} direct
+ * @returns {Promise<{ data: Record<string, unknown>, openTab: boolean }>}
+ */
+async function withAuthPath(baseUrl, viaTab, direct) {
+  if (!(await hasSessionCookie(baseUrl))) {
+    const data = await direct();
+    return { data, openTab: false };
   }
 
-  return data.body;
+  let helperTabId = null;
+  try {
+    const ensured = await ensureWebChatTab(baseUrl);
+    helperTabId = ensured.helperTabId;
+    const data = await viaTab(ensured.tabId);
+    return { data, openTab: true };
+  } finally {
+    if (helperTabId) {
+      chrome.tabs.remove(helperTabId).catch(() => {});
+    }
+  }
 }
 
 /**
@@ -262,33 +370,42 @@ async function createChatMultipart(pageData, settings, imageData) {
     filename: deriveFilename(pageData.imageUrl, imageData.mime),
   };
 
-  if (!(await hasSessionCookie(settings.webChatBaseUrl))) {
-    const data = await createChatDirect(settings.webChatBaseUrl, payload);
-    return { data, openTab: false };
-  }
+  return withAuthPath(
+    settings.webChatBaseUrl,
+    (tabId) => createChatFromImageViaTab(tabId, settings.webChatBaseUrl, payload),
+    () => createChatFromImageDirect(settings.webChatBaseUrl, payload)
+  );
+}
 
-  let helperTabId = null;
-  try {
-    let webChatTab = await findWebChatTab(settings.webChatBaseUrl);
-    if (!webChatTab?.id) {
-      webChatTab = await chrome.tabs.create({
-        url: `${settings.webChatBaseUrl}/`,
-        active: false,
-      });
-      helperTabId = webChatTab.id ?? null;
-      if (!helperTabId) {
-        throw new Error("Failed to open web-chat tab for authenticated request");
-      }
-      await waitForTabLoad(helperTabId);
-    }
+/**
+ * @param {{ text: string }} pageData
+ * @param {{ webChatBaseUrl: string, presetSlug: string }} settings
+ * @returns {Promise<{ data: Record<string, unknown>, openTab: boolean }>}
+ */
+async function createChatTagsOnly(pageData, settings) {
+  const payload = {
+    text: pageData.text,
+    title: DEFAULT_TITLE,
+    presetSlug: settings.presetSlug,
+  };
 
-    const data = await createChatViaTab(webChatTab.id, settings.webChatBaseUrl, payload);
-    return { data, openTab: true };
-  } finally {
-    if (helperTabId) {
-      chrome.tabs.remove(helperTabId).catch(() => {});
-    }
-  }
+  return withAuthPath(
+    settings.webChatBaseUrl,
+    (tabId) => createChatTagsOnlyViaTab(tabId, settings.webChatBaseUrl, payload),
+    () => createChatTagsOnlyDirect(settings.webChatBaseUrl, payload)
+  );
+}
+
+/**
+ * @param {Record<string, unknown>} data
+ * @param {string} baseUrl
+ */
+async function openChatTab(data, baseUrl) {
+  const chatPath = data.chat_url || `/?conv=${data.conversation_id}`;
+  const chatUrl = String(chatPath).startsWith("http")
+    ? String(chatPath)
+    : `${baseUrl}${String(chatPath).startsWith("/") ? chatPath : `/${chatPath}`}`;
+  await chrome.tabs.create({ url: chatUrl });
 }
 
 chrome.action.onClicked.addListener(async (tab) => {
@@ -320,15 +437,22 @@ chrome.action.onClicked.addListener(async (tab) => {
     }
 
     const settings = await getSettings();
-    const imageData = await downloadImageViaTab(tab.id, pageData.imageUrl);
-    const { data, openTab } = await createChatMultipart(pageData, settings, imageData);
+    let created;
 
-    if (openTab) {
-      const chatPath = data.chat_url || `/?conv=${data.conversation_id}`;
-      const chatUrl = chatPath.startsWith("http")
-        ? chatPath
-        : `${settings.webChatBaseUrl}${chatPath.startsWith("/") ? chatPath : `/${chatPath}`}`;
-      await chrome.tabs.create({ url: chatUrl });
+    if (pageData.imageUrl) {
+      try {
+        const imageData = await downloadImageViaTab(tab.id, pageData.imageUrl);
+        created = await createChatMultipart(pageData, settings, imageData);
+      } catch (err) {
+        console.warn("[booru-web-chat] image path failed, falling back to tags-only:", err);
+        created = await createChatTagsOnly(pageData, settings);
+      }
+    } else {
+      created = await createChatTagsOnly(pageData, settings);
+    }
+
+    if (created.openTab) {
+      await openChatTab(created.data, settings.webChatBaseUrl);
     }
 
     await setBadge(tab.id, String(pageData.count), "#4caf50");

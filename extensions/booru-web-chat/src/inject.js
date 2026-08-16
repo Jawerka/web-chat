@@ -8,9 +8,6 @@ function extractPage() {
   if (tags.length === 0) {
     return { ok: false, error: "No tags found on this page" };
   }
-  if (!imageUrl) {
-    return { ok: false, error: "No image found on this page" };
-  }
 
   const text = formatTags(tags);
   return {
@@ -18,7 +15,7 @@ function extractPage() {
     count: tags.length,
     text,
     tags,
-    imageUrl,
+    imageUrl: imageUrl || null,
     pageUrl: document.location?.href ?? "",
   };
 }

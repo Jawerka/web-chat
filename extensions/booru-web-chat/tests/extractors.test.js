@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { JSDOM } from "jsdom";
@@ -12,23 +12,40 @@ import {
   extractE621Image,
   extractRule34Image,
   extractDerpibooruImage,
+  isVideoUrl,
 } from "../src/extractors/index.js";
 import { formatTags } from "../src/format.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const refDir = join(__dirname, "..", "..", "..", "tag-copy", "ref");
 
+/** @param {string} filename */
+function refPath(filename) {
+  return join(refDir, filename);
+}
+
 /** @param {string} filename @param {string} url */
 function loadRefWithUrl(filename, url) {
-  const html = readFileSync(join(refDir, filename), "utf8");
+  const html = readFileSync(refPath(filename), "utf8");
   const dom = new JSDOM(html, { url });
   return dom.window.document;
 }
 
-describe("e621 tags", () => {
-  const doc = loadRefWithUrl("#3227190 - e621.html", "https://e621.net/posts/3227190");
+const hasE621Ref = existsSync(refPath("#3227190 - e621.html"));
+const hasRule34Ref = existsSync(
+  refPath(
+    "Rule 34 - animated arkihamatnight cum in pussy cum inside doggy style from behind holding hair holding tail prone bone rigid3d sfx sex from behind tagme that1lewddude vanilla flavor video xray _ 17715786 _.html"
+  )
+);
+const hasDerpiRef = existsSync(
+  refPath(
+    "#3832293 - safe, artist_oofycolorful, oc, oc only, pegasus, unicorn, semi-anthro, beret, bow, bracelet, clothes, dress, duo, eyebrows, eyebrows visible through hair, female, hair bow, hat, horn, jewelry, leg warmers, legwear, open m.html"
+  )
+);
 
+describe.skipIf(!hasE621Ref)("e621 tags", () => {
   it("extracts tags from #tag-list", () => {
+    const doc = loadRefWithUrl("#3227190 - e621.html", "https://e621.net/posts/3227190");
     const tags = extractE621(doc);
     expect(tags.length).toBeGreaterThan(10);
     expect(tags).toContain("solterv");
@@ -36,14 +53,14 @@ describe("e621 tags", () => {
   });
 
   it("uses site-specific extractor via extractTags", () => {
+    const doc = loadRefWithUrl("#3227190 - e621.html", "https://e621.net/posts/3227190");
     expect(extractTags(doc)).toContain("solterv");
   });
 });
 
-describe("e621 image", () => {
-  const doc = loadRefWithUrl("#3227190 - e621.html", "https://e621.net/posts/3227190");
-
+describe.skipIf(!hasE621Ref)("e621 image", () => {
   it("prefers full og:image over sample #image", () => {
+    const doc = loadRefWithUrl("#3227190 - e621.html", "https://e621.net/posts/3227190");
     const url = extractE621Image(doc);
     expect(url).toMatch(/^https:\/\/static1\.e621\.net\/data\/54\/24\//);
     expect(url).not.toMatch(/\/sample\//);
@@ -51,17 +68,17 @@ describe("e621 image", () => {
   });
 
   it("extractImageUrl resolves for e621 host", () => {
+    const doc = loadRefWithUrl("#3227190 - e621.html", "https://e621.net/posts/3227190");
     expect(extractImageUrl(doc)).toBe(extractE621Image(doc));
   });
 });
 
 describe("rule34.xxx", () => {
-  const doc = loadRefWithUrl(
-    "Rule 34 - animated arkihamatnight cum in pussy cum inside doggy style from behind holding hair holding tail prone bone rigid3d sfx sex from behind tagme that1lewddude vanilla flavor video xray _ 17715786 _.html",
-    "https://rule34.xxx/index.php?page=post&s=view&id=17715786"
-  );
-
-  it("extracts tags from #tag-sidebar", () => {
+  it.skipIf(!hasRule34Ref)("extracts tags from #tag-sidebar", () => {
+    const doc = loadRefWithUrl(
+      "Rule 34 - animated arkihamatnight cum in pussy cum inside doggy style from behind holding hair holding tail prone bone rigid3d sfx sex from behind tagme that1lewddude vanilla flavor video xray _ 17715786 _.html",
+      "https://rule34.xxx/index.php?page=post&s=view&id=17715786"
+    );
     const tags = extractRule34(doc);
     expect(tags).toEqual(
       expect.arrayContaining(["arkihamatnight", "animated", "tagme", "xray"])
@@ -77,15 +94,68 @@ describe("rule34.xxx", () => {
     expect(url).toMatch(/^https:\/\/wimg\.rule34\.xxx\//);
     expect(extractImageUrl(imageDoc)).toBe(url);
   });
+
+  it("uses video poster when #image is missing", () => {
+    const videoDoc = new JSDOM(
+      `<html><body>
+        <video id="gelcomVideoPlayer" poster="https://wimg.rule34.xxx//thumbnails/3924/thumbnail_abc.jpg"
+          src="https://aws-mp4.rule34.xxx//images/3924/abc.mp4?1"></video>
+      </body></html>`,
+      { url: "https://rule34.xxx/index.php?page=post&s=view&id=1" }
+    ).window.document;
+    expect(extractRule34Image(videoDoc)).toBe(
+      "https://wimg.rule34.xxx//thumbnails/3924/thumbnail_abc.jpg"
+    );
+  });
+
+  it("falls back to og:image for video posts", () => {
+    const ogDoc = new JSDOM(
+      `<html><head>
+        <meta property="og:image" content="https://wimg.rule34.xxx//samples/3924/sample_abc.jpg">
+      </head><body>
+        <video src="https://aws-mp4.rule34.xxx//images/3924/abc.mp4"></video>
+      </body></html>`,
+      { url: "https://rule34.xxx/index.php?page=post&s=view&id=2" }
+    ).window.document;
+    expect(extractRule34Image(ogDoc)).toBe(
+      "https://wimg.rule34.xxx//samples/3924/sample_abc.jpg"
+    );
+  });
+
+  it("returns null when only video src is present (no poster/og)", () => {
+    const bareVideo = new JSDOM(
+      `<html><body>
+        <video src="https://aws-mp4.rule34.xxx//images/3924/abc.mp4?4447091"></video>
+      </body></html>`,
+      { url: "https://rule34.xxx/index.php?page=post&s=view&id=3" }
+    ).window.document;
+    expect(extractRule34Image(bareVideo)).toBeNull();
+    expect(extractImageUrl(bareVideo)).toBeNull();
+  });
+
+  it("ignores #image when it points at a video file", () => {
+    const badImg = new JSDOM(
+      '<html><body><img id="image" src="https://aws-mp4.rule34.xxx//images/3924/abc.mp4"></body></html>',
+      { url: "https://rule34.xxx/index.php?page=post&s=view&id=4" }
+    ).window.document;
+    expect(extractRule34Image(badImg)).toBeNull();
+  });
+});
+
+describe("isVideoUrl", () => {
+  it("detects common video extensions", () => {
+    expect(isVideoUrl("https://cdn.example/a.mp4")).toBe(true);
+    expect(isVideoUrl("https://cdn.example/a.webm?x=1")).toBe(true);
+    expect(isVideoUrl("https://cdn.example/a.jpeg")).toBe(false);
+  });
 });
 
 describe("derpibooru", () => {
-  const doc = loadRefWithUrl(
-    "#3832293 - safe, artist_oofycolorful, oc, oc only, pegasus, unicorn, semi-anthro, beret, bow, bracelet, clothes, dress, duo, eyebrows, eyebrows visible through hair, female, hair bow, hat, horn, jewelry, leg warmers, legwear, open m.html",
-    "https://derpibooru.org/images/3832293"
-  );
-
-  it("extracts tags from hidden input or tag-list", () => {
+  it.skipIf(!hasDerpiRef)("extracts tags from hidden input or tag-list", () => {
+    const doc = loadRefWithUrl(
+      "#3832293 - safe, artist_oofycolorful, oc, oc only, pegasus, unicorn, semi-anthro, beret, bow, bracelet, clothes, dress, duo, eyebrows, eyebrows visible through hair, female, hair bow, hat, horn, jewelry, leg warmers, legwear, open m.html",
+      "https://derpibooru.org/images/3832293"
+    );
     const tags = extractDerpibooru(doc);
     expect(tags.length).toBeGreaterThan(20);
     expect(tags).toContain("safe");
@@ -102,7 +172,11 @@ describe("derpibooru", () => {
     );
   });
 
-  it("uses site-specific extractor via extractTags", () => {
+  it.skipIf(!hasDerpiRef)("uses site-specific extractor via extractTags", () => {
+    const doc = loadRefWithUrl(
+      "#3832293 - safe, artist_oofycolorful, oc, oc only, pegasus, unicorn, semi-anthro, beret, bow, bracelet, clothes, dress, duo, eyebrows, eyebrows visible through hair, female, hair bow, hat, horn, jewelry, leg warmers, legwear, open m.html",
+      "https://derpibooru.org/images/3832293"
+    );
     expect(extractTags(doc)).toContain("safe");
   });
 });

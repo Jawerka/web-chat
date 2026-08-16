@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Booru → web-chat",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Copy booru tags and open the post image in a new web-chat conversation",
   "permissions": ["activeTab", "scripting", "storage", "cookies"],
   "host_permissions": [

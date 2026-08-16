@@ -10,6 +10,7 @@ import {
   extractDerpibooruImage,
   extractRedditImage,
   extractGenericImage,
+  isVideoUrl,
 } from "./images.js";
 
 /** @type {{ match: RegExp, extract: (doc: Document) => string[] }[]} */
@@ -49,4 +50,5 @@ export {
   extractDerpibooruImage,
   extractRedditImage,
   extractGenericImage,
+  isVideoUrl,
 };
