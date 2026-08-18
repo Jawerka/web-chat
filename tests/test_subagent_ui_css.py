@@ -12,6 +12,7 @@ LAYOUT_CSS = (REPO_ROOT / "static" / "css" / "chat-layout.css").read_text(encodi
 WAITING_NARROW = (
     ".chat-message.assistant.streaming.is-busy"
     ":not(.has-content):not(.has-images):not(.has-reasoning)"
+    ":not(:has(.message-reasoning))"
 )
 WAITING_CLASS = ".chat-message.assistant.streaming.waiting.is-busy"
 USER_BUBBLE = ".chat-message.user"

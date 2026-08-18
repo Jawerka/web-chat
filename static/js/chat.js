@@ -1846,6 +1846,7 @@ class ChatApp {
   onProgress(msg) {
     if (!msg) return;
     this._ensureStreamTarget();
+    const prevHeight = this.streamEl ? this.streamEl.offsetHeight : 0;
     if (Array.isArray(msg.subagents)) {
       this._replaceSubagents(msg.subagents);
     }
@@ -1860,7 +1861,7 @@ class ChatApp {
       preview: msg.preview,
     });
     this._renderSubagentStatus();
-    this._scheduleScrollToBottom();
+    this._scheduleScrollToBottomIfStreamGrew(prevHeight);
   }
 
   _subagentList() {
@@ -1910,7 +1911,7 @@ class ChatApp {
     }
     if (this._activeSubagents?.size && status) {
       status.classList.remove('hidden');
-      this.streamEl.classList.add('waiting', 'is-busy');
+      this._syncBusyWaitingClasses();
     }
   }
 
@@ -2795,7 +2796,7 @@ class ChatApp {
     clearTimeout(this._errorTimer);
     this.$.errorBannerText.textContent = text;
     this.$.errorBannerRetry?.classList.toggle('hidden', !options.showRetry);
-    this.$.errorBanner.classList.remove('hidden', 'is-success');
+    this.$.errorBanner.classList.remove('hidden', 'is-success', 'is-info');
     if (autoHideMs > 0) {
       this._errorTimer = setTimeout(() => this.hideError(), autoHideMs);
     }
@@ -2806,6 +2807,7 @@ class ChatApp {
     clearTimeout(this._errorTimer);
     this.$.errorBannerText.textContent = msg;
     this.$.errorBannerRetry?.classList.add('hidden');
+    this.$.errorBanner.classList.remove('is-info');
     this.$.errorBanner.classList.add('is-success');
     this.$.errorBanner.classList.remove('hidden');
     if (autoHideMs > 0) {
@@ -2813,9 +2815,34 @@ class ChatApp {
     }
   }
 
+  showInfo(msg, autoHideMs = 4000) {
+    this.log?.info('ui', msg);
+    const banner = this.$.errorBanner;
+    const textEl = this.$.errorBannerText;
+    const alreadyVisibleInfo = Boolean(
+      banner
+      && !banner.classList.contains('hidden')
+      && banner.classList.contains('is-info'),
+    );
+    if (alreadyVisibleInfo && textEl?.textContent === msg) {
+      return;
+    }
+    clearTimeout(this._errorTimer);
+    if (textEl) textEl.textContent = msg;
+    this.$.errorBannerRetry?.classList.add('hidden');
+    banner?.classList.remove('is-success');
+    banner?.classList.add('is-info');
+    if (!alreadyVisibleInfo) {
+      banner?.classList.remove('hidden');
+    }
+    if (autoHideMs > 0) {
+      this._errorTimer = setTimeout(() => this.hideError(), autoHideMs);
+    }
+  }
+
   hideError() {
     this.$.errorBanner.classList.add('hidden');
-    this.$.errorBanner.classList.remove('is-success');
+    this.$.errorBanner.classList.remove('is-success', 'is-info');
     this.$.errorBannerRetry?.classList.add('hidden');
     clearTimeout(this._errorTimer);
   }
@@ -2898,22 +2925,37 @@ class ChatApp {
     const percentEl = this.streamEl.querySelector('.message-status-percent');
     if (!status || !labelEl) return;
 
+    const resolvedLabel = this._resolveProgressLabel(text, opts);
+    const detail = (opts.detail || '').trim();
+    const hasPercent = typeof opts.percent === 'number' && !Number.isNaN(opts.percent);
+    const percentText = hasPercent ? `${Math.round(opts.percent)}%` : '';
+    const nextStage = opts.stage || '';
+    const sameProgressSnapshot = (
+      labelEl.textContent === resolvedLabel
+      && (detailEl ? detailEl.textContent.trim() === detail : !detail)
+      && (percentEl ? percentEl.textContent === percentText : !percentText)
+      && (!nextStage || status.dataset.stage === nextStage)
+      && !status.classList.contains('hidden')
+      && !opts.preview
+    );
+    if (sameProgressSnapshot) {
+      return;
+    }
+
+    const prevHeight = this.streamEl.offsetHeight;
     const pill = status.querySelector('.message-status-pill');
     if (pill) pill.classList.remove('hidden');
 
-    const resolvedLabel = this._resolveProgressLabel(text, opts);
     labelEl.textContent = resolvedLabel;
 
-    const detail = (opts.detail || '').trim();
     if (detailEl) {
       detailEl.textContent = detail;
       detailEl.classList.toggle('hidden', !detail);
     }
 
-    const hasPercent = typeof opts.percent === 'number' && !Number.isNaN(opts.percent);
     if (percentEl) {
       if (hasPercent) {
-        percentEl.textContent = `${Math.round(opts.percent)}%`;
+        percentEl.textContent = percentText;
         percentEl.classList.remove('hidden');
       } else {
         percentEl.textContent = '';
@@ -2927,9 +2969,34 @@ class ChatApp {
 
     status.classList.remove('hidden');
     this.streamEl.classList.toggle('has-live-preview', status.classList.contains('has-preview'));
-    this.streamEl.classList.add('waiting', 'is-busy');
+    this._syncBusyWaitingClasses();
     if (opts.stage) {
       status.dataset.stage = opts.stage;
+    }
+    this._scheduleScrollToBottomIfStreamGrew(prevHeight);
+  }
+
+  _streamBubbleHasBody() {
+    if (!this.streamEl) return false;
+    const bubble = this.streamEl.querySelector('.message-bubble');
+    const images = this.streamEl.querySelector('.message-images');
+    return Boolean(
+      this.streamEl.querySelector('.message-reasoning')
+      || bubble?.textContent?.trim()
+      || images?.children?.length
+      || this.streamEl.classList.contains('has-content')
+      || this.streamEl.classList.contains('has-images')
+      || this.streamEl.classList.contains('has-reasoning'),
+    );
+  }
+
+  _syncBusyWaitingClasses() {
+    if (!this.streamEl) return;
+    this.streamEl.classList.add('is-busy');
+    if (this._streamBubbleHasBody()) {
+      this.streamEl.classList.remove('waiting');
+    } else {
+      this.streamEl.classList.add('waiting');
     }
   }
 
@@ -2949,10 +3016,7 @@ class ChatApp {
     this.streamEl?.classList.remove('has-live-preview');
     status?.classList.add('hidden');
     this.streamEl.classList.remove('is-busy');
-    const hasBody = this.streamEl.classList.contains('has-content')
-      || this.streamEl.classList.contains('has-images')
-      || this.streamEl.classList.contains('has-reasoning');
-    if (hasBody) {
+    if (this._streamBubbleHasBody()) {
       this.streamEl.classList.remove('waiting');
     }
   }
@@ -2971,6 +3035,13 @@ class ChatApp {
     }
     this._updateScrollBtn();
     this._scheduleScrollPositionSave();
+  }
+
+  _scheduleScrollToBottomIfStreamGrew(prevHeight) {
+    const nextHeight = this.streamEl ? this.streamEl.offsetHeight : 0;
+    if (nextHeight !== prevHeight) {
+      this._scheduleScrollToBottom();
+    }
   }
 
   _scheduleScrollToBottom(force = false) {

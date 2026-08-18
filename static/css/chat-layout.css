@@ -386,6 +386,25 @@ body:not(.dark-theme) .icon-moon { display: none; }
   background: color-mix(in srgb, var(--success) 24%, transparent);
 }
 
+.error-banner.is-info {
+  background: linear-gradient(135deg, rgba(6, 182, 212, 0.14), rgba(14, 165, 233, 0.08));
+  border-color: rgba(6, 182, 212, 0.4);
+  animation-name: successSlide;
+}
+
+.error-banner.is-info .error-banner-icon {
+  color: var(--color-accent-cyan);
+}
+
+.error-banner.is-info .error-banner-btn {
+  background: color-mix(in srgb, var(--color-accent-cyan) 14%, transparent);
+  color: var(--color-accent-cyan);
+}
+
+.error-banner.is-info .error-banner-btn:hover {
+  background: color-mix(in srgb, var(--color-accent-cyan) 24%, transparent);
+}
+
 /* Placeholder */
 .placeholder {
   flex: 1;

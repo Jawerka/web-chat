@@ -80,12 +80,17 @@
     if (!hasVisibleText) {
       app._setUiActivityStage('llm_thinking');
     }
+    const el = app.streamEl;
+    const prevHeight = el ? el.offsetHeight : 0;
     app.streamReasoningText = (app.streamReasoningText || '') + chunk;
     app._renderStreamReasoning(app.streamReasoningText);
-    if (app.streamEl && app.streamReasoningText.trim()) {
-      app.streamEl.classList.remove('waiting');
+    if (el && app.streamReasoningText.trim()) {
+      el.classList.remove('waiting');
     }
-    app._scheduleScrollToBottom();
+    const nextHeight = el ? el.offsetHeight : 0;
+    if (nextHeight !== prevHeight) {
+      app._scheduleScrollToBottom();
+    }
   }
 
   window.WebChatStreaming = {

@@ -174,6 +174,7 @@ body.dark-theme .chat-message.user {
   align-self: flex-start;
   width: fit-content;
   max-width: 100%;
+  margin-top: var(--space-2);
   padding: var(--space-4) calc(var(--space-4) + var(--space-1) / 2);
   background: var(--surface);
   border: 1px solid var(--border);
@@ -191,10 +192,15 @@ body.dark-theme .chat-message.user {
     box-shadow 0.25s var(--ease);
 }
 
+body.dark-theme .chat-message.assistant {
+  margin-top: var(--space-2);
+}
+
 /* Текст, картинки или reasoning — фиксированная ширина; статус без тела — узкий пузырь */
 .chat-message.assistant.has-content,
 .chat-message.assistant.has-images,
-.chat-message.assistant.has-reasoning {
+.chat-message.assistant.has-reasoning,
+.chat-message.assistant:has(.message-reasoning) {
   width: var(--assistant-bubble-width, 90%);
   max-width: var(--assistant-bubble-width, 90%);
   align-self: stretch;
@@ -202,9 +208,29 @@ body.dark-theme .chat-message.user {
 
 .message-row.assistant:has(.chat-message.assistant.has-content) .message-actions,
 .message-row.assistant:has(.chat-message.assistant.has-images) .message-actions,
-.message-row.assistant:has(.chat-message.assistant.has-reasoning) .message-actions {
+.message-row.assistant:has(.chat-message.assistant.has-reasoning) .message-actions,
+.message-row.assistant:has(.chat-message.assistant .message-reasoning) .message-actions {
   width: var(--assistant-bubble-width, 90%);
   max-width: var(--assistant-bubble-width, 90%);
+}
+
+/* Wide busy with body: keep top gap without .waiting; do not animate pill→90% */
+.chat-message.assistant.streaming.is-busy.has-content,
+.chat-message.assistant.streaming.is-busy.has-images,
+.chat-message.assistant.streaming.is-busy.has-reasoning,
+.chat-message.assistant.streaming.is-busy:has(.message-reasoning) {
+  margin-top: var(--space-2);
+  transition:
+    background 0.25s var(--ease),
+    border-color 0.25s var(--ease),
+    box-shadow 0.25s var(--ease);
+}
+
+body.dark-theme .chat-message.assistant.streaming.is-busy.has-content,
+body.dark-theme .chat-message.assistant.streaming.is-busy.has-images,
+body.dark-theme .chat-message.assistant.streaming.is-busy.has-reasoning,
+body.dark-theme .chat-message.assistant.streaming.is-busy:has(.message-reasoning) {
+  margin-top: var(--space-2);
 }
 
 /* Waiting/busy bubble: top gap without changing fit-content width (US4 / FR-014–015) */
@@ -216,7 +242,7 @@ body.dark-theme .chat-message.assistant.streaming.waiting.is-busy {
   margin-top: var(--space-2);
 }
 
-.chat-message.assistant.streaming.is-busy:not(.has-content):not(.has-images):not(.has-reasoning) {
+.chat-message.assistant.streaming.is-busy:not(.has-content):not(.has-images):not(.has-reasoning):not(:has(.message-reasoning)) {
   width: fit-content;
   max-width: 100%;
   align-self: flex-start;
@@ -229,7 +255,7 @@ body.dark-theme .chat-message.assistant.streaming.waiting.is-busy {
     inset 0 1px 0 color-mix(in srgb, #fff 40%, transparent);
 }
 
-.chat-message.assistant.streaming.is-busy:not(.has-content):not(.has-images):not(.has-reasoning):has(
+.chat-message.assistant.streaming.is-busy:not(.has-content):not(.has-images):not(.has-reasoning):not(:has(.message-reasoning)):has(
   .message-status-detail:not(.hidden)
 ) {
   width: var(--assistant-bubble-width, 90%);
@@ -237,7 +263,7 @@ body.dark-theme .chat-message.assistant.streaming.waiting.is-busy {
   align-self: stretch;
 }
 
-body.dark-theme .chat-message.assistant.streaming.is-busy:not(.has-content):not(.has-images):not(.has-reasoning) {
+body.dark-theme .chat-message.assistant.streaming.is-busy:not(.has-content):not(.has-images):not(.has-reasoning):not(:has(.message-reasoning)) {
   margin-top: var(--space-2);
   box-shadow:
     0 2px 18px color-mix(in srgb, var(--primary) 18%, transparent),
@@ -248,8 +274,8 @@ body.dark-theme .chat-message.assistant.streaming.is-busy:not(.has-content):not(
  * Live preview SD: перебить .streaming.is-busy { width: fit-content } —
  * у того же селектора с :not(), иначе пузырь остаётся узким под pill, а картинка вылезает.
  */
-.chat-message.assistant.streaming.is-busy:not(.has-content):not(.has-images):not(.has-reasoning).has-live-preview,
-.chat-message.assistant.streaming.is-busy:not(.has-content):not(.has-images):not(.has-reasoning):has(.message-status.has-preview),
+.chat-message.assistant.streaming.is-busy:not(.has-content):not(.has-images):not(.has-reasoning):not(:has(.message-reasoning)).has-live-preview,
+.chat-message.assistant.streaming.is-busy:not(.has-content):not(.has-images):not(.has-reasoning):not(:has(.message-reasoning)):has(.message-status.has-preview),
 .chat-message.assistant.has-live-preview {
   width: var(--assistant-bubble-width, 90%);
   max-width: var(--assistant-bubble-width, 90%);
@@ -656,11 +682,12 @@ body.dark-theme .message-subagent[data-status="cancelled"] {
     opacity: 0.7;
   }
 
-  .chat-message.assistant.streaming.is-busy:not(.has-content):not(.has-images):not(.has-reasoning),
+  .chat-message.assistant.streaming.is-busy:not(.has-content):not(.has-images):not(.has-reasoning):not(:has(.message-reasoning)),
   .chat-message.assistant.streaming.is-busy.has-live-preview,
   .chat-message.assistant.has-content,
   .chat-message.assistant.has-images,
-  .chat-message.assistant.has-reasoning {
+  .chat-message.assistant.has-reasoning,
+  .chat-message.assistant:has(.message-reasoning) {
     transition: none;
   }
 }

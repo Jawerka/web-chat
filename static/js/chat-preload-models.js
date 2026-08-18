@@ -70,7 +70,7 @@
       app.showSuccess?.(message, 4000);
       return;
     }
-    app.showUploadSuccess?.(message);
+    app.showInfo?.(message);
   }
 
   function integrationUrls(app) {
@@ -361,6 +361,9 @@
       app.socket?.setHoldReconnect?.(false);
       app._preloadingModels = false;
       WebChatComposer.syncSendState(app);
+      if (app.$.errorBanner?.classList.contains('is-info')) {
+        app.hideError?.();
+      }
     }
   }
 
