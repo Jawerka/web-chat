@@ -56,6 +56,9 @@ class ChatApp {
     this._generationSyncTimer = null;
     this._globalSyncTimer = null;
     this._generationResumeActive = false;
+    this._generationSyncEpoch = 0;
+    this._awaitingGenerationAck = false;
+    this._pendingSendAttempt = null;
     this._turnSettling = false;
     this._generationWatchRunning = false;
     this._generationHadImages = false;
@@ -766,13 +769,28 @@ class ChatApp {
     return row;
   }
 
+  _hasUnackedOptimisticSend() {
+    return Boolean(
+      this._awaitingGenerationAck
+      || this._pendingSendAttempt
+      || this.$.chatMessages?.querySelector('[data-pending-send="1"]'),
+    );
+  }
+
+  _shouldSkipIdleGenerationComplete(epochAtStart) {
+    if (epochAtStart !== this._generationSyncEpoch) return true;
+    return this._hasUnackedOptimisticSend();
+  }
+
   async _syncAfterReconnect() {
     if (!this.currentConvId) return;
     try {
+      const epochAtStart = this._generationSyncEpoch;
       const status = await this.api(
         `/api/conversations/${this.currentConvId}/generation-status`,
       );
       if (status.in_progress) {
+        this._awaitingGenerationAck = false;
         if (!this.streamEl || !this._generationResumeActive) {
           await this._resumeOngoingGeneration(status);
         } else {
@@ -782,6 +800,9 @@ class ChatApp {
             this._watchGenerationUntilDone();
           }
         }
+        return;
+      }
+      if (this._shouldSkipIdleGenerationComplete(epochAtStart)) {
         return;
       }
       if (this.streaming || this._generationResumeActive) {
@@ -794,7 +815,11 @@ class ChatApp {
   }
 
   onAck(msg) {
-    if (this._regenerating) return;
+    if (this._regenerating) {
+      this._awaitingGenerationAck = false;
+      return;
+    }
+    this._awaitingGenerationAck = false;
     const userMessageId = msg?.user_message_id;
     if (!userMessageId) return;
     const rows = this.$.chatMessages.querySelectorAll('.message-row.user:not([data-message-id])');
@@ -803,6 +828,7 @@ class ChatApp {
       last.dataset.messageId = userMessageId;
       delete last.dataset.pendingSend;
       this._pendingSendAttempt = null;
+      this._awaitingGenerationAck = false;
       this._syncMessageActions(last, 'user');
       return;
     }
@@ -1042,19 +1068,33 @@ class ChatApp {
     return false;
   }
 
-  async _syncAssistantImagesToDom(messageId) {
+  async _syncAssistantImagesToDom(messageId, { retries = 0 } = {}) {
     if (!messageId || !this.currentConvId) return;
+    const retryLater = async () => {
+      if (retries <= 0) return;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      return this._syncAssistantImagesToDom(messageId, { retries: retries - 1 });
+    };
     const row = this._findRow(messageId);
     const msgEl = row?.querySelector('.chat-message.assistant');
-    if (!msgEl) return;
+    if (!msgEl) {
+      await retryLater();
+      return;
+    }
     try {
       const messages = await this.api(
         `/api/conversations/${this.currentConvId}/messages?limit=50`,
       );
       const target = messages.find((m) => m.id === messageId);
-      if (!target) return;
+      if (!target) {
+        await retryLater();
+        return;
+      }
       const urls = WebChatMessages.imageUrlsFromMessage(target);
-      if (!urls.length) return;
+      if (!urls.length) {
+        await retryLater();
+        return;
+      }
       let grid = msgEl.querySelector('.message-images');
       if (!grid) {
         grid = document.createElement('div');
@@ -1105,6 +1145,7 @@ class ChatApp {
   async _syncActiveConversationFromServer() {
     if (!this.currentConvId) return;
     try {
+      const epochAtStart = this._generationSyncEpoch;
       const status = await this.api(
         `/api/conversations/${this.currentConvId}/generation-status`,
       );
@@ -1112,6 +1153,7 @@ class ChatApp {
       const messagesChanged = msgFp !== this._messagesFingerprint;
 
       if (status.in_progress) {
+        this._awaitingGenerationAck = false;
         if (!this.streaming && !this._generationResumeActive) {
           await this._resumeOngoingGeneration(status);
         } else {
@@ -1124,6 +1166,10 @@ class ChatApp {
           if (!this._generationWatchRunning) this._watchGenerationUntilDone();
         }
         this._messagesFingerprint = msgFp;
+        return;
+      }
+
+      if (this._shouldSkipIdleGenerationComplete(epochAtStart)) {
         return;
       }
 
@@ -1534,9 +1580,6 @@ class ChatApp {
         this._wsReconnecting = true;
         this._recomputeUiState();
         this.log?.warn('ws', `Переподключение ${attempt}/${maxAttempts} через ${delay} мс`);
-        if (this.streaming || this._generationResumeActive) {
-          void this._syncAfterReconnect();
-        }
       },
       onReconnectExhausted: (attempts, maxAttempts) => {
         this._wsReconnecting = false;
@@ -1655,7 +1698,8 @@ class ChatApp {
           this._removeFollowingRows(row, false);
         }
         WebChatComposer.clearDraft(this, this.currentConvId);
-        await this._runRegenerate(messageId);
+        // sendMessage still holds _sendInFlight; regenerate must not no-op on that lock.
+        await this._runRegenerate(messageId, { nestedFromSend: true });
       } else if (row) {
         const mb = row.querySelector('.message-bubble');
         if (mb) mb.innerHTML = formatMarkdown(text);
@@ -1728,8 +1772,8 @@ class ChatApp {
     this.showError('Отмена запроса…', 3000);
   }
 
-  startStreaming() {
-    WebChatStreaming.startStreaming(this);
+  startStreaming(opts) {
+    WebChatStreaming.startStreaming(this, opts);
   }
 
   _renderStreamTextToBubble(text, opts) {
@@ -1746,7 +1790,7 @@ class ChatApp {
 
   _ensureStreamReasoningShell() {
     if (!this.streamEl) return null;
-    let details = this.streamEl.querySelector('.message-reasoning');
+    let details = this.streamEl.querySelector(':scope > .message-reasoning');
     if (!details) {
       details = document.createElement('details');
       details.className = 'message-reasoning';
@@ -2116,7 +2160,7 @@ class ChatApp {
     const hasText = Boolean(WebChatMessages.assistantDisplayText(this.streamText || ''));
     const hasImages = Boolean(this.streamImagesEl?.children.length);
     const hasReasoning = Boolean(
-      this.streamEl?.querySelector('.message-reasoning-body')?.textContent?.trim(),
+      this.streamEl?.querySelector(':scope > .message-reasoning .message-reasoning-body')?.textContent?.trim(),
     );
 
     if (status.progress_label || status.progress_stage) {
@@ -2179,6 +2223,7 @@ class ChatApp {
     }
 
     let status;
+    const epochAtStart = this._generationSyncEpoch;
     try {
       status = await this.api(
         `/api/conversations/${this.currentConvId}/generation-status`,
@@ -2189,6 +2234,9 @@ class ChatApp {
     }
 
     if (!status.in_progress) {
+      if (this._shouldSkipIdleGenerationComplete(epochAtStart)) {
+        return;
+      }
       if (this.streaming || this._generationResumeActive || status.streaming_message_id) {
         this._generationNotifyPending = Boolean(this.streaming || this._generationResumeActive);
         await this._completeGenerationUi({ preserveScroll: !this._scrollStuckToBottom });
@@ -2203,6 +2251,7 @@ class ChatApp {
 
     this._generationResumeActive = true;
     this._generationNotifyPending = true;
+    this._awaitingGenerationAck = false;
     this.log?.info('chat', 'Подключение к идущей генерации на сервере');
 
     const streamId = status.streaming_message_id || serverMsg?.streaming_message_id;
@@ -2351,10 +2400,15 @@ class ChatApp {
         return;
       }
       try {
+        const epochAtStart = this._generationSyncEpoch;
         const st = await this.api(
           `/api/conversations/${this.currentConvId}/generation-status`,
         );
         if (!st.in_progress) {
+          if (this._shouldSkipIdleGenerationComplete(epochAtStart)) {
+            this._generationSyncTimer = setTimeout(poll, 2000);
+            return;
+          }
           this._generationWatchRunning = false;
           const stick = this._scrollStuckToBottom;
           await this._completeGenerationUi({ preserveScroll: !stick });
@@ -2415,7 +2469,6 @@ class ChatApp {
     WebChatComposer.syncSendState(this);
     this.hideProgress();
     this._notifyGenerationComplete({ conversationTitle });
-    const hadRegenerate = this._regenerating;
     this._regenerating = false;
 
     const applyTitle = () => {
@@ -2433,7 +2486,7 @@ class ChatApp {
       void (async () => {
         try {
           if (assistantMessageId) {
-            await this._syncAssistantImagesToDom(assistantMessageId);
+            await this._syncAssistantImagesToDom(assistantMessageId, { retries: 2 });
           }
           await this._attachRagSourcesAfterTurn(assistantMessageId);
         } catch (err) {
@@ -2449,7 +2502,7 @@ class ChatApp {
       this.streamRow && (this.streamText || this.streamImagesEl?.children.length),
     );
 
-    if (assistantMessageId && hasLiveStream && !hadRegenerate) {
+    if (assistantMessageId && hasLiveStream) {
       void (async () => {
         try {
           await this._syncFinalAssistantText(assistantMessageId);
@@ -2470,7 +2523,11 @@ class ChatApp {
     }
 
     if (this.currentConvId) {
-      void this._completeGenerationUi({ preserveScroll: !this._scrollStuckToBottom })
+      void this._completeGenerationUi({
+        preserveScroll: !this._scrollStuckToBottom,
+        assistantMessageId,
+        endStream: false,
+      })
         .then(afterReload)
         .catch(() => afterReload());
     } else {
@@ -2524,7 +2581,7 @@ class ChatApp {
       if (reasoning?.trim()) {
         const row = this._findRow(messageId);
         const msgEl = row?.querySelector('.chat-message.assistant');
-        if (msgEl && !msgEl.querySelector('.message-reasoning')) {
+        if (msgEl && !msgEl.querySelector(':scope > .message-reasoning')) {
           const block = WebChatMessageBlocks.buildMessageReasoning(reasoning);
           if (block) msgEl.insertBefore(block, msgEl.firstChild);
         }
@@ -2539,9 +2596,19 @@ class ChatApp {
     }
   }
 
-  async _completeGenerationUi({ preserveScroll = false } = {}) {
+  async _completeGenerationUi({
+    preserveScroll = false,
+    assistantMessageId = null,
+    endStream = true,
+  } = {}) {
     this._generationResumeActive = false;
-    const messageId = this.streamRow?.dataset?.messageId;
+    const messageId = assistantMessageId || this.streamRow?.dataset?.messageId || null;
+    if (messageId && this.streamRow && !this.streamRow.dataset.messageId) {
+      this.streamRow.dataset.messageId = messageId;
+    }
+    if (messageId) {
+      this._ensureStreamBoundToMessageId(messageId);
+    }
     const hasLiveStream = Boolean(
       this.streamRow && (this.streamText || this.streamImagesEl?.children.length),
     );
@@ -2549,13 +2616,18 @@ class ChatApp {
       await this._syncFinalAssistantText(messageId);
       this._finalizeStreamRow(messageId);
     } else {
-      await this.loadMessages({ preserveScroll });
+      await this.loadMessages({
+        preserveScroll,
+        force: Boolean(messageId),
+      });
     }
     if (messageId) {
-      await this._syncAssistantImagesToDom(messageId);
+      await this._syncAssistantImagesToDom(messageId, { retries: 2 });
     }
     this._settleAllStreamRows();
-    this.endStreaming();
+    if (endStream) {
+      this.endStreaming();
+    }
   }
 
   _settleStreamElement(el) {
@@ -2623,6 +2695,7 @@ class ChatApp {
         .forEach((row) => row.remove());
       const attempt = this._pendingSendAttempt;
       this._pendingSendAttempt = null;
+      this._awaitingGenerationAck = false;
       if (attempt) {
         WebChatComposer.applyDraftToUi(this, {
           text: attempt.text || '',
@@ -2638,6 +2711,7 @@ class ChatApp {
     this._generationNotifyPending = false;
     this._generationHadImages = false;
     this._pendingSendAttempt = null;
+    this._awaitingGenerationAck = false;
     this.hideProgress();
     this.log?.error('ws', `Ошибка генерации (${code || 'unknown'})`, {
       message,
@@ -2665,6 +2739,7 @@ class ChatApp {
   endStreaming() {
     this._clearGenerationSyncTimer();
     this._generationResumeActive = false;
+    this._awaitingGenerationAck = false;
     this._turnSettling = false;
     this._setConvInProgress(false);
     this.streaming = false;

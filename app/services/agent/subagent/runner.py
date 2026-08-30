@@ -719,6 +719,8 @@ class SubagentRunner:
                             result = await worker_executor.run(name, args)
                     else:
                         result = await worker_executor.run(name, args)
+                except TurnCancelled:
+                    raise
                 except Exception as exc:
                     result = ToolResult(
                         content=f"Ошибка инструмента {name}: {exc}",

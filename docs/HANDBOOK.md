@@ -265,6 +265,8 @@
 
 **Нюанс:** событие `image` может прийти **до** финального `text_delta`, пока модель ещё генерирует текст. UI добавляет превью в сетку `.message-images` текущего пузыря ассистента, не дожидаясь `done`. Статус («Генерация…») — в `.message-status` внутри пузыря, не в отдельном footer.
 
+После `done` клиент финализирует живой пузырь по `assistant_message_id` одинаково для обычного Send и для `regenerate` (кнопка и Edit+Send): сетка картинок остаётся в ленте без F5. Перегенерация не ждёт `ack` новой user-реплики (её нет).
+
 ### 1.6. Модель данных (SQLAlchemy 2.0, async)
 
 ```text
@@ -1535,6 +1537,7 @@ class ChatSocket {
 - Poll каждые ~2 с: `_refreshStreamingBubbleFromServer()`.
 - Дедуп картинок: `imageUrlKey()`, `_setGridImages`, `dataset.url` на `<img>`.
 - Поле ввода **не** `disabled` во время генерации; блокируется только **Send** (`streaming`).
+- Оптимистичный Send: `_syncActiveConversationFromServer` / `_syncAfterReconnect` не закрывают ход по устаревшему `in_progress: false`, пока нет `ack` или жив pending-send (012). `_syncAfterReconnect` только из `onOpen`. Отмена SD (`JobCancelled`) завершает ход как `TurnCancelled`, не как успешный tool.
 
 ### 10.8. Модули `static/js` (без сборки)
 

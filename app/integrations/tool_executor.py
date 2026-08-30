@@ -42,6 +42,7 @@ from app.integrations.tool_schemas import validate_tool_arguments
 from app.services.attachment_service import AttachmentService
 from app.services.job_queue import JobCancelled, ShutdownInProgress, heavy_job_queue
 from app.services.media_service import MediaService
+from app.services.turn_exceptions import TurnCancelled
 from app.services.url_utils import public_url_from_image_part
 from app.services.user_progress import (
     STAGE_SAVE_MEDIA,
@@ -169,6 +170,10 @@ class ToolExecutor:
             return ToolResult(content=str(exc), image_urls=[])
         try:
             return await self._registry.execute(name, self, validated)
+        except TurnCancelled:
+            raise
+        except JobCancelled:
+            raise TurnCancelled("Генерация отменена") from None
         except ValueError as exc:
             return ToolResult(content=str(exc), image_urls=[])
 
@@ -546,7 +551,7 @@ class ToolExecutor:
             return self._tool_timeout_result("img2img")
         except JobCancelled:
             self._cancel_img2img_variant_futures(variant_futures)
-            return ToolResult(content="Генерация отменена", image_urls=[])
+            raise TurnCancelled("Генерация отменена") from None
         except ShutdownInProgress:
             self._cancel_img2img_variant_futures(variant_futures)
             return ToolResult(
@@ -683,10 +688,7 @@ class ToolExecutor:
         except TimeoutError:
             return self._tool_timeout_result(tool_name)
         except JobCancelled:
-            return ToolResult(
-                content="Генерация отменена",
-                image_urls=[],
-            )
+            raise TurnCancelled("Генерация отменена") from None
         except ShutdownInProgress:
             return ToolResult(
                 content="Сервер завершает работу — генерация прервана. Обновите страницу позже.",

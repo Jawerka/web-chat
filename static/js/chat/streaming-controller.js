@@ -5,7 +5,9 @@
 (function () {
   'use strict';
 
-  function startStreaming(app) {
+  function startStreaming(app, { expectUserAck = true } = {}) {
+    app._generationSyncEpoch = (app._generationSyncEpoch || 0) + 1;
+    app._awaitingGenerationAck = Boolean(expectUserAck);
     app.streaming = true;
     app._generationNotifyPending = true;
     void window.TaskNotifications?.unlockAudio?.();

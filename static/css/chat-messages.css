@@ -532,41 +532,16 @@ body.dark-theme .chat-message.assistant.streaming.is-busy:not(.has-content):not(
   display: none;
 }
 
-.message-subagent-details {
-  margin: 0;
+/* Terminal subagent summary: reuse .message-reasoning look; drop outer card chrome */
+.message-subagent:has(.message-reasoning) {
+  padding: 0;
+  border: none;
+  background: none;
+  box-shadow: none;
 }
 
-.message-subagent-line {
-  cursor: pointer;
-  list-style: none;
-}
-
-.message-subagent-line::-webkit-details-marker {
-  display: none;
-}
-
-.message-subagent-line::before {
-  content: "▸";
-  display: inline-block;
-  margin-right: 0.35em;
-  color: color-mix(in srgb, var(--text-secondary) 70%, var(--primary));
-  transition: transform 0.15s var(--ease);
-}
-
-.message-subagent-details[open] > .message-subagent-line::before {
-  transform: rotate(90deg);
-}
-
-.message-subagent-body {
-  margin-top: 4px;
-  padding-top: 4px;
-  border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
-  font-size: 12px;
-  font-weight: 400;
-  line-height: 1.45;
-  color: var(--text-secondary);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+.message-subagent:has(.message-reasoning) .message-reasoning {
+  margin-bottom: 0;
 }
 
 .message-subagent[data-status="queued"],

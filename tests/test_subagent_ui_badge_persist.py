@@ -29,11 +29,13 @@ def test_sync_final_attaches_history_badge() -> None:
 
 
 def test_terminal_summary_uses_details_without_trace() -> None:
-    assert "message-subagent-details" in MESSAGES_JS
-    assert "message-subagent-body" in MESSAGES_JS
+    assert "message-reasoning" in MESSAGES_JS
+    assert "message-reasoning-body" in MESSAGES_JS
+    assert "message-subagent-details" not in MESSAGES_JS
+    assert "message-subagent-details" not in MESSAGES_CSS
     assert "includeSummary: false" in MESSAGES_JS or "includeSummary:false" in MESSAGES_JS.replace(
         " ", ""
     )
     assert "trace_json" not in MESSAGES_JS
-    assert ".message-subagent-details" in MESSAGES_CSS
+    assert ".message-subagent:has(.message-reasoning)" in MESSAGES_CSS
     assert ".message-status-pill.hidden" in MESSAGES_CSS

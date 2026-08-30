@@ -17,7 +17,7 @@ from app.services.img2img_tool_coalesce import COALESCED_TOOL_NOTE, group_tool_c
 from app.services.message_builder import canonical_stored_image_urls
 from app.services.turn_context import TurnContext
 from app.services.turn_db import open_turn_session
-from app.services.turn_exceptions import ToolAntiLoopExceeded
+from app.services.turn_exceptions import ToolAntiLoopExceeded, TurnCancelled
 from app.services.user_progress import is_sd_tool
 
 logger = logging.getLogger(__name__)
@@ -85,6 +85,8 @@ async def execute_single_tool_call(
                 result = await _run()
         else:
             result = await _run()
+    except TurnCancelled:
+        raise
     except Exception as exc:
         logger.exception("Ошибка инструмента %s", name)
         result = ToolResult(

@@ -11,6 +11,7 @@ import requests
 from app.integrations.sd_http import sd_interrupt
 from app.integrations.tool_executor import ToolExecutor
 from app.services.job_queue import JobCancelled
+from app.services.turn_exceptions import TurnCancelled
 
 
 def test_sd_interrupt_posts_to_webui() -> None:
@@ -55,7 +56,7 @@ async def test_poll_sd_progress_calls_interrupt_on_cancel() -> None:
 
 
 @pytest.mark.asyncio
-async def test_run_img2img_streaming_returns_cancelled() -> None:
+async def test_run_img2img_streaming_raises_turn_cancelled() -> None:
     import uuid
 
     executor = ToolExecutor(
@@ -72,16 +73,14 @@ async def test_run_img2img_streaming_returns_cancelled() -> None:
         "app.integrations.tool_executor.heavy_job_queue.run_sync",
         side_effect=fake_run_sync,
     ):
-        result = await executor._run_img2img_streaming(
-            {
-                "prompt": "test",
-                "init_image_bytes": MINIMAL_PNG,
-                "init_source_name": "ref.png",
-            },
-        )
-
-    assert result.content == "Генерация отменена"
-    assert result.image_urls == []
+        with pytest.raises(TurnCancelled, match="Генерация отменена"):
+            await executor._run_img2img_streaming(
+                {
+                    "prompt": "test",
+                    "init_image_bytes": MINIMAL_PNG,
+                    "init_source_name": "ref.png",
+                },
+            )
 
 
 MINIMAL_PNG = __import__("base64").b64decode(

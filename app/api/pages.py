@@ -17,6 +17,8 @@ _CHAT_CACHE_BUST_JS = (
     "chat.js",
     "chat-ws.js",
     "chat-composer.js",
+    "chat-messages.js",
+    "chat/streaming-controller.js",
 )
 
 

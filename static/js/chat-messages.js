@@ -218,12 +218,12 @@
       const isLive = SUBAGENT_LIVE_STATUSES.has(status);
       if (!isLive && summary) {
         const details = document.createElement('details');
-        details.className = 'message-subagent-details';
+        details.className = 'message-reasoning';
         const sumEl = document.createElement('summary');
-        sumEl.className = 'message-subagent-line';
+        sumEl.className = 'message-reasoning-summary';
         sumEl.textContent = formatSubagentLine(s, { includeSummary: false });
-        const body = document.createElement('div');
-        body.className = 'message-subagent-body';
+        const body = document.createElement('pre');
+        body.className = 'message-reasoning-body';
         body.textContent = summary;
         details.appendChild(sumEl);
         details.appendChild(body);
@@ -381,6 +381,14 @@
       return;
     }
 
+    const pendingSendRows = [...app.$.chatMessages.querySelectorAll('[data-pending-send="1"]')];
+    const keepTempStream = (
+      (app.streaming || app._awaitingGenerationAck)
+      && app.streamRow
+      && app.$.chatMessages.contains(app.streamRow)
+      && !app.streamRow.dataset.messageId
+    ) ? app.streamRow : null;
+
     const fragment = document.createDocumentFragment();
     for (const m of messages) {
       fragment.appendChild(
@@ -391,10 +399,25 @@
       );
     }
     app.$.chatMessages.replaceChildren(fragment);
+    _restoreUnackedOptimisticRows(app, pendingSendRows, keepTempStream);
     dedupeMessageRows(app, { preferMessageId: activeStreamingId });
     app.$.chatMessages.dataset.structureKey = structureKey;
     app._messagesFingerprint = listFp;
     afterLayout();
+  }
+
+  function _restoreUnackedOptimisticRows(app, pendingSendRows, keepTempStream) {
+    if (!(app._pendingSendAttempt || app._awaitingGenerationAck)) return;
+    const host = app.$.chatMessages;
+    if (!host) return;
+    for (const row of pendingSendRows || []) {
+      if (!row.dataset.messageId && !host.contains(row)) {
+        host.appendChild(row);
+      }
+    }
+    if (keepTempStream && !host.contains(keepTempStream)) {
+      host.appendChild(keepTempStream);
+    }
   }
 
   function appendFromDb(app, m) {
@@ -479,7 +502,7 @@
     const grid = el.querySelector('.message-images');
     el.dataset.rawContent = text || '';
     const reasoningBlock = WebChatMessageBlocks.buildMessageReasoning(reasoning);
-    const existingReasoning = el.querySelector('.message-reasoning');
+    const existingReasoning = el.querySelector(':scope > .message-reasoning');
     if (reasoningBlock) {
       if (existingReasoning) existingReasoning.replaceWith(reasoningBlock);
       else el.insertBefore(reasoningBlock, el.firstChild);
@@ -1107,13 +1130,28 @@
     return payloadText || null;
   }
 
-  async function runRegenerate(app, messageId) {
-    if (app.streaming || app._sendInFlight || !app.socket || app._preloadingModels) return;
+  async function runRegenerate(app, messageId, opts = {}) {
+    const nestedFromSend = Boolean(opts.nestedFromSend);
+    if (app.streaming || app._preloadingModels || !app.socket) {
+      app.log?.warn(
+        'msg',
+        `Перегенерация пропущена: streaming=${Boolean(app.streaming)} `
+          + `socket=${Boolean(app.socket)} preload=${Boolean(app._preloadingModels)}`,
+      );
+      return;
+    }
+    if (app._sendInFlight && !nestedFromSend) {
+      app.log?.warn('msg', 'Перегенерация пропущена: отправка уже идёт');
+      return;
+    }
     const row = findRow(app, messageId);
     if (!row) return;
 
-    app._sendInFlight = true;
-    WebChatComposer.syncSendState(app);
+    const ownsSendLock = !nestedFromSend;
+    if (ownsSendLock) {
+      app._sendInFlight = true;
+      WebChatComposer.syncSendState(app);
+    }
     try {
       if (!(await WebChatPreloadModels.ensureBeforeSend(app))) {
         return;
@@ -1130,7 +1168,7 @@
 
       app.log?.info('msg', `Перегенерация user ${messageId}`);
       app._regenerating = true;
-      app.startStreaming();
+      app.startStreaming({ expectUserAck: false });
       try {
         app.socket.sendRegenerate(
           messageId,
@@ -1143,8 +1181,10 @@
         app._regenerating = false;
       }
     } finally {
-      app._sendInFlight = false;
-      WebChatComposer.syncSendState(app);
+      if (ownsSendLock) {
+        app._sendInFlight = false;
+        WebChatComposer.syncSendState(app);
+      }
     }
   }
 
