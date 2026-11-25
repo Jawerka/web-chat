@@ -143,3 +143,22 @@ def test_progress_scroll_only_when_height_changes() -> None:
     assert "prevHeight" in on_prog
     assert "_scheduleScrollToBottomIfStreamGrew" in on_prog
     assert "_scheduleScrollToBottom();" not in on_prog
+
+
+def test_visible_status_detail_does_not_hide_parent_status() -> None:
+    hidden_rule = re.search(
+        r"\.chat-message\.assistant \.message-status\.hidden\s*\{([^{}]+)\}",
+        MESSAGES_CSS,
+        re.DOTALL,
+    )
+    assert hidden_rule is not None
+    assert ":has(.message-status-detail:not(.hidden))" not in hidden_rule.group(0)
+    visible_detail_rule = re.search(
+        r"\.chat-message\.assistant \.message-status:not\(\.hidden\):has\("
+        r"\.message-status-detail:not\(\.hidden\)\)\s*\{([^{}]+)\}",
+        MESSAGES_CSS,
+        re.DOTALL,
+    )
+    assert visible_detail_rule is not None
+    assert re.search(r"max-height\s*:\s*none\s*;", visible_detail_rule.group(1))
+    assert re.search(r"overflow\s*:\s*visible\s*;", visible_detail_rule.group(1))

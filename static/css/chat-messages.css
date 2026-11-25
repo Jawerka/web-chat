@@ -366,7 +366,11 @@ body.dark-theme .chat-message.assistant.streaming.is-busy:not(.has-content):not(
     padding 0.28s var(--ease);
 }
 
-.chat-message.assistant .message-status:not(.hidden):has(.message-status-detail:not(.hidden)),
+.chat-message.assistant .message-status:not(.hidden):has(.message-status-detail:not(.hidden)) {
+  max-height: none;
+  overflow: visible;
+}
+
 .chat-message.assistant .message-status:not(.hidden):has(.message-subagents:not(.hidden)) {
   max-height: min(32vh, 220px);
   overflow: visible;
