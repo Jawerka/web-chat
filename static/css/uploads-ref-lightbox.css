@@ -196,6 +196,13 @@ html:not(.gallery-dark) .uploads-ref-lightbox {
   background: color-mix(in srgb, var(--ref-field-text) 8%, transparent);
 }
 
+.uploads-ref-copy.is-copied,
+.uploads-ref-copy-all.is-copied {
+  opacity: 1;
+  color: var(--success, #3d9a5f);
+}
+
+
 .uploads-ref-extract {
   position: absolute;
   left: var(--space-2);

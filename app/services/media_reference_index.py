@@ -11,7 +11,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import Attachment, Message
+from app.db.models import Attachment, MediaFavorite, Message
 
 _ASSET_PATH_RE = re.compile(
     r"/media/asset/([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})",
@@ -73,6 +73,14 @@ async def collect_referenced_asset_ids(session: AsyncSession) -> set[uuid.UUID]:
     for (asset_id,) in att_rows.all():
         if asset_id is not None:
             referenced.add(asset_id)
+
+    favorite_rows = await session.execute(
+        select(MediaFavorite.media_id).where(MediaFavorite.media_source == "db"),
+    )
+    for (raw_id,) in favorite_rows.all():
+        aid = _parse_uuid(raw_id)
+        if aid is not None:
+            referenced.add(aid)
 
     msg_rows = await session.execute(
         select(Message.content_text, Message.content_json),

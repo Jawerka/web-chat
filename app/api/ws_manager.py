@@ -16,6 +16,7 @@ from typing import Any
 
 from fastapi import WebSocket
 
+from app.config import settings
 from app.log_context import log_turn_context
 
 logger = logging.getLogger(__name__)
@@ -34,6 +35,7 @@ class ConversationSessionState:
     cancel_event: asyncio.Event | None = None
     active_task: asyncio.Task[None] | None = None
     streaming_message_id: uuid.UUID | None = None
+    active_turn_user_message_id: uuid.UUID | None = None
     last_progress: dict[str, Any] | None = None
     last_activity: float = field(default_factory=time.monotonic)
 
@@ -110,6 +112,7 @@ class ConnectionManager:
         state.cancel_event = None
         state.active_task = None
         state.streaming_message_id = None
+        state.active_turn_user_message_id = None
         state.last_progress = None
         if conversation_id in self._sessions and not state.websockets:
             del self._sessions[conversation_id]
@@ -148,10 +151,12 @@ class ConnectionManager:
         dead: list[WebSocket] = []
         for ws in list(self._system_websockets):
             sub = self._system_subscriber_ids.get(ws)
+            if settings.auth_enabled and sub is None:
+                continue
             if (
                 target_user_id is not None
-                and sub is not None
                 and sub != target_user_id
+                and (sub is not None or settings.effective_multi_user)
             ):
                 continue
             try:
@@ -219,7 +224,19 @@ class ConnectionManager:
         event = asyncio.Event()
         state.cancel_event = event
         self.clear_streaming_message(conversation_id)
+        state.active_turn_user_message_id = None
         return event
+
+    def set_active_turn_user_message(
+        self, conversation_id: uuid.UUID, user_message_id: uuid.UUID
+    ) -> None:
+        self._session(conversation_id).active_turn_user_message_id = user_message_id
+
+    def get_active_turn_user_message(
+        self, conversation_id: uuid.UUID
+    ) -> uuid.UUID | None:
+        state = self._sessions.get(conversation_id)
+        return state.active_turn_user_message_id if state else None
 
     def set_streaming_message(
         self,
@@ -324,6 +341,7 @@ class ConnectionManager:
         state = self._sessions.get(conversation_id)
         if state is not None:
             state.active_task = None
+            state.active_turn_user_message_id = None
 
     def is_busy(self, conversation_id: uuid.UUID) -> bool:
         state = self._sessions.get(conversation_id)

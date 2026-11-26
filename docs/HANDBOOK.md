@@ -293,11 +293,13 @@ Message
   content_text    text nullable    # плоский текст для поиска/отображения
   content_json    JSON nullable    # parts, tool_calls, image_urls, reasoning
   created_at      datetime
+  client_message_id UUID nullable  # idempotency key for retry of one user send
 
 Attachment
   id              UUID PK
   conversation_id FK nullable    # привязка до отправки
   message_id      FK nullable    # после отправки
+  draft_id        str nullable   # вкладочный владелец pending-вложения
   original_name   str
   mime_type       str
   size_bytes      int
@@ -418,7 +420,7 @@ GENERATED_RETENTION_DAYS=30
 - Запуск: фоновый `threading.Thread` (daemon), основной поток — Uvicorn (паттерн из `image-gen/code/app/server.py`).
 - Инструменты v1: `generate_image`, `extract_text`.
 - Инструменты v2 (этап 11): `img2img`, `upscale_images`, `get_gallery`.
-- Инструменты субагентов (007): `spawn_subagent`, `fetch_url`, `search_conversation_documents`, `web_search` — те же in-process handlers, что у чата; чат свой MCP **не** вызывает.
+- MCP публикует прямые инструменты приложения: SD, обработку/поиск документов и web_search; веб-чат вызывает их через общий локальный executor.
 
 #### Пайплайн сгенерированных изображений (текущая реализация)
 
@@ -1384,28 +1386,21 @@ sequenceDiagram
 
 Полный текст инструкций — seed `img2img`, [§16](#16-seed-данные-пресетов-полные-тексты).
 
-### 9.6. Субагенты (координатор, свёртка, глубина 2)
+### 9.6. Удалённые субагенты и прямые инструменты
 
-Спека запуска: [`specs/007-llm-subagents/`](../specs/007-llm-subagents/). Наблюдаемость в ленте: [`specs/008-subagent-ui-visibility/`](../specs/008-subagent-ui-visibility/). Ассистент текущей беседы — **координатор** (`subagent_depth=0`): простые вопросы отвечает сам, тяжёлую работу делегирует инструментом `spawn_subagent`. Исполнение — `SubagentRunner` **в том же процессе**; чат не ходит HTTP на собственный MCP `:8091`.
+Функциональность субагентов удалена по specs/032-remove-subagents/: в runtime, REST API, MCP и UI нет запуска, дерева выполнения, отмены отдельной ветки или повторного запуска. Исторические спецификации 007–031 сохранены как записи о прежних версиях; миграция архивирует старые строки запусков отдельно от ORM приложения.
 
-**Изоляция.** Worker стартует с пустой истории: system prompt роли + одно поручение (`task`, опционально `brief` ≤ 2000 символов). Полная лента родителя не копируется. Worker не пишет пузыри user/assistant в чат.
+Самостоятельный web_search остаётся прямым инструментом пресета default и MCP. Он возвращает нумерованные результаты с источниками; ответы должны ссылаться на [n] и основываться на выдаче. search_conversation_documents, extract_text, SD и галерея также остаются самостоятельными инструментами. Загрузка страниц через прежний fetch_url удалена.
 
-**Свёртка.** В tool-result координатора — JSON `SubagentResult` не длиннее `MAX_SUBAGENT_RESULT_CHARS` (4096): `status`, `summary`, `run_id`, `role`, `depth`, `truncated`, `artifacts`, `quotes` (до трёх). Полный след — только в `subagent_runs.trace_json`, в `history_to_llm_messages` родителя не попадает. Сырой `extract_text` на 50k координатору не отдаётся. Картинки — HTTP URL `/media/asset/…` в артефактах и WS `image` той же беседы; markdown `![](` в тексте ассистента запрещён как и раньше.
-
-**Глубина 2.** `0` = координатор (не строка в `subagent_runs`), `1` = субагент, `2` = специалист (`parent_run_id`). `spawn_subagent` при `depth >= MAX_SUBAGENT_DEPTH` (2) отклоняется без вызова LLM. Живых слотов на ход ≤ `MAX_CONCURRENT_SUBAGENTS` (2); сбой одного run не затирает свёртку соседа. SD по-прежнему `Semaphore(1)` на процесс. Отмена хода (`cancel_event`) каскадом ставит детям `cancelled`.
-
-**Роли worker.** `image` — SD-подмножество пресета родителя (txt2img vs img2img); `document` — `extract_text` + `search_conversation_documents` только своей беседы; `web` — `fetch_url` (SSRF: LAN/loopback запрещены) и **всегда** `web_search` (по умолчанию встроенный **ddgs** без API-ключа; если задан `WEB_SEARCH_URL` — `GET ?q=` override); `general` — `extract_text`, `fetch_url`, и `spawn_subagent` пока depth < max (**без** прямого `web_search` — только через `spawn_subagent(role="web")`).
-
-**Пресеты координатора** (к набору 002 добавлен `spawn_subagent`; в 009 у `default` также `web_search`): `default` (+ `web_search`, **без** `fetch_url`), `image_gen`, `img2img`, `document_analysis` (image/document пресеты без прямого `web_search`). Спека поиска: [`specs/009-agent-web-search/`](../specs/009-agent-web-search/). Grounding (010): [`specs/010-web-search-grounding/`](../specs/010-web-search-grounding/) — hits с `id` 1…N + `results_text`, cite-or-abstain в промптах, `content_json.web_sources` из реальных tool-results (не из текста модели), UI «Источники из сети» / live «Поиск в интернете…», fold `web_search` → quotes/artifacts url, anti-loop count для `web_search`/`fetch_url` (max 3/turn). Auto-fetch всех hits нет.
-
-**UI / F5.** Компактный статус в пузыре **текущего** ответа (роль + title/stage + «идёт»), без пузырей внутреннего диалога worker (007 FR-014). Live-бейдж заметнее muted-текста. WS без новых type: `subagent_start` / `subagent_progress` / `subagent_done`; `progress.subagents[]` и `connected.subagents` при живых run; черновик хранит `active_subagents`. После `done` / finalize в `content_json.subagents` — постоянная метка (роль, итоговый статус, title/summary); клиент **не прячет** её при settle хода и после F5. При наличии `summary` метка раскрывается (`<details>`), полный `trace_json` в ленту не отдаётся. `GET /messages` сверяет снимок с `subagent_runs` (канон факта); ложный «успех» без строки учёта не показывается. Ключ элемента — `id` (= `subagent_runs.id`), не `run_id`. Кэш `subagents` / `active_subagents` в LLM-историю не уходит.
+**Документы, media sweep и контекст (030).** DOCX extraction включает абзацы и ячейки таблиц в исходном порядке. Orphan sweep читает metadata UUID-страницами по 250 и flush-ит удаление пачками по 100; upload, ссылки сообщений/вложений и избранное исключены, свежие записи защищены сроком. История LLM ограничивается LLM_CONTEXT_TOKEN_BUDGET (default 24000) с tiktoken при наличии или консервативной оценкой; все system и последнее user сообщение обязательны, tool-call и результаты составляют неделимую группу. Если обязательный system/current input сам превышает бюджет, он сохраняется и пишется диагностический warning. Полное извлечение RAG chunks в эту фичу не входит.
 
 | Модуль | Роль |
 |--------|------|
-| `app/services/agent/subagent/` | runner, folding, roles, limits, ssrf, prompts, snapshot/reconcile |
-| `app/integrations/tools/handlers.py` | `handle_spawn_subagent`, fetch/search/web |
-| `app/integrations/mcp_server.py` | те же handlers для внешних MCP-клиентов |
-| `static/js/chat.js`, `chat-messages.js`, `chat-ws.js` | live-бейдж, метка истории, dispatch WS |
+| app/services/agent/orchestrator.py | обычный ход LLM и непосредственные tools |
+| app/services/agent/tool_result_helpers.py | компактирование document-search и web-source helpers |
+| app/services/web_search_service.py | самостоятельный web search |
+| app/integrations/tools/handlers.py | прямые handlers web/document/SD |
+| app/integrations/mcp_server.py | прямые инструменты для внешних MCP-клиентов |
 
 ---
 
@@ -2241,6 +2236,17 @@ MVP считается готовым после завершения **этап
 | 008-subagent-ui-visibility | [x] | 2026-08-14 | Live-бейдж + постоянная метка `content_json.subagents` (сверка с `subagent_runs`); CSS-зазор user/waiting; §9.6 |
 | 009-agent-web-search | [x] | 2026-08-14 | `web_search`: ddgs по умолчанию, опциональный `WEB_SEARCH_URL`; tool у `default` + роль `web`; §9.6 |
 | 010-web-search-grounding | [x] | 2026-08-14 | Cite-or-abstain, `web_sources` UI, fold hits, anti-loop web; §9.6 |
+| 020-delegation-provenance | [x] | 2026-10-22 | Nested artifacts/citations, stable source_id, global web source numbering, explicit partial results; §9.6 |
+| 021-subagent-tree-scheduling | [x] | 2026-10-22 | Live/compute permits, descendant handoff, bounded tree budgets; §9.6 |
+| 022-subagent-turn-recovery | [x] | 2026-10-22 | Idempotent orphan recovery, process identity, active-turn filters; §9.6 |
+| 031-subagent-permission | superseded | 2026-11-25 | Browser T020 stayed open; superseded by feature 032 |
+| 032-remove-subagents | deployed; browser acceptance pending | 2026-11-25 | Runtime/API/MCP/UI removed, 4 historical runs archived; live MCP/health checked |
+| 023-turn-draft-durability | [x] | 2026-10-22 | Periodic reasoning flush, durable idempotent send/retry, tab-scoped pending attachments; C12 accepted |
+| 024-media-health-consistency | [x] | 2026-10-22 | Cache hit avoids source BLOB, aligned defaults, model mismatch visibility |
+| 025-sd-safe-retry | [x] | 2026-10-22 | Ambiguous SD POST is not retried; safe connect retry retained |
+| 026-mcp-main-loop-bridge | [x] | 2026-10-22 | MCP shares main async lifecycle, PostgreSQL and SD executor |
+| 027-context-parity-test-stability | [x] | 2026-10-22 | Removed duplicate context builder; isolated suite is order-stable; T045 accepted |
+
 
 ---
 
@@ -2338,3 +2344,107 @@ MVP считается готовым после завершения **этап
 ---
 
 *Документ является живым гайдлайном. При изменении архитектуры — обновлять этот файл в том же PR/коммите, что и код.*
+
+
+## Исправления доступа 015 (аудит, 2026-10-16)
+
+При AUTH_ENABLED=true оба WebSocket-канала проверяют действующую cookie-сессию
+активного пользователя до accept; legacy X-Web-Chat-User не заменяет вход.
+Чат дополнительно проверяет владельца беседы. В режиме изоляции адресные
+системные события получают только соответствующие пользователи; неидентифицированный
+подписчик при включённом auth не получает и общий журнал.
+
+PATCH/DELETE сообщения и чтение его вложений проходят через ту же проверку
+доступной беседы, что история. Чужое/отсутствующее сообщение возвращает 404.
+Для владельца активная генерация запрещает PATCH/DELETE с HTTP 409 и текстом
+«Уже выполняется генерация»; чтение своих вложений остаётся доступным.
+
+Полный `/api/health/logs` при включённом входе требует сессию также с loopback;
+публичный `/api/health` сохранён. Новых ограничений по admin/user не вводится.
+Без auth и изоляции сохраняется одиночный LAN-режим и общая доставка уведомлений
+legacy-галереи. Контракты и приёмка: `specs/015-session-access/`.
+
+
+## Сохранность результатов 016 (аудит, 2026-10-16)
+
+Регистрация изображения и flush не означают, что оно сохранено. Оба пути ingest
+сохраняют исходный generated-файл и миниатюры до успешного внешнего commit.
+Отложенное удаление привязано к SessionTransaction в session.info: SAVEPOINT commit
+не удаляет файл, rollback/close сбрасывает соответствующие записи. Перед удалением
+сверяется версия файла (inode/размер/mtime/ctime), заменённый исходник сохраняется.
+Ошибка удаления после успешного commit журналируется; постоянная копия уже доступна.
+
+ack отправляется после commit пользовательской реплики/подготовки Regenerate.
+emit_turn_done фиксирует финальный/частичный ответ, затем отправляет done и
+запускает автозаголовок в отдельной короткой сессии. После done дополнительные
+commits не выполняются в Send, Regenerate, overflow и anti-loop.
+Изображение, сохранённое в независимой транзакции, переживает сбой текстового ответа.
+
+Проверки: tests/test_media_commit_cleanup.py, test_turn_commit_events.py,
+test_persistence_fault_matrix.py; PostgreSQL на синтетических данных —
+scripts/smoke-persistence.py с локальной отдельной web_chat_audit_smoke_* БД.
+Никаких схемных изменений, production pytest и вызовов реальных моделей.
+Восстановление клиентского ввода при неопределённом подтверждении — T035–T036,
+оно не подменяется изменением порядка событий.
+
+
+## Аудит 017: жизненный цикл тяжёлой очереди
+
+Отмена ожидающего клиента не убивает worker и не исполняет уже отменённую queued job.
+stop ограничивает drain заданным сроком и завершает ожидания клиентов JobCancelled;
+новые запросы получают ShutdownInProgress. Работающий синхронный поток не уничтожается:
+пока он не завершится, явный повторный start запрещён. После завершения создаётся новый пул.
+Health сохраняет job_queue_pending и добавляет job_queue: live/configured/busy/pending,
+возраст ожидающей и текущей работы, состояние и незавершённые/отсоединённые потоки.
+Потеря worker либо оставшаяся работа остановленной очереди видна как degraded.
+Дашборд показывает сводку без содержимого пользовательских заданий.
+
+
+## Аудит 018: отмена сетевых ожиданий и владение ресурсами субагента
+
+LLM complete_with_stream прерывает по cancel_event также resolve/open/read,
+а не только обработку пришедшего чанка. Все временные задачи собираются, открытый
+ответ закрывается при обычном завершении, ошибке callback и отмене. Уже полученные
+text/reasoning/tool calls возвращаются при пользовательской отмене. Внешняя
+Task.cancel сохраняется как системный сигнал после cleanup.
+SubagentRunner при любом выходе завершает llm_task и cancel_task. Ожидание слота
+завершает acquire/таймер/сигнал; успешный permit передаётся caller только после
+cleanup. Отмена в гонке с release возвращает непереданный permit ровно один раз.
+Это устраняет фоновые запросы после timeout и постепенную потерю ёмкости дерева.
+Закрытие HTTP не обещает остановить вычисления на внешнем LLM-сервере.
+
+
+## Аудит 019: контракт делегации и инструментов
+
+Выбор модели из Send/Regenerate проходит через координатора, general и вложенного
+специалиста; адреса LLM/SD сохраняются. Без override действует штатный выбор модели.
+Chat/worker передают явный набор разрешённых инструментов: запрет возвращает
+status=rejected/error=tool_not_allowed до обработчика и ожидания SD semaphore.
+Матрица исходного image-пресета наследуется отдельно от набора роли general.
+Standalone ToolExecutor с allowed_tool_names=None сохраняет прежнюю совместимость;
+пустой набор запрещает все инструменты.
+Аргументы должны быть JSON-объектом и пройти схему. Некорректный JSON, null,
+массивы и скаляры дают invalid_tool_arguments; модель получает отказ в истории
+и может продолжить ход корректным вызовом. Пустой объект допустим, если схема
+не требует обязательных полей. Миграций БД нет.
+
+
+### Совместимость идентификаторов с HTTP LAN (2026-10-22)
+
+Composer и Send используют createClientUuid из dom-utils.js. При отсутствии
+crypto.randomUUID UUID v4 собирается из crypto.getRandomValues, доступного на HTTP.
+Send получает draft ID через WebChatComposer.getDraftId, включая отказ sessionStorage.
+Регрессия: node --test tests/js/client-uuid.test.mjs (6 проверок).
+
+
+## Сопровождение 2026-11-26
+
+Цикл перегенерации выделен в `app/services/agent/regenerate_turn.py`;
+`AgentOrchestrator.run_regenerate_turn` сохраняет публичный интерфейс и передаёт
+session factory и context budget явно. Старый ответ сохраняется до атомарного
+commit нового; ack подтверждает приём существующей user-реплики, done — новый результат.
+Боковая панель и мобильные жесты находятся в `static/js/chat/sidebar-controller.js`.
+`WebChatSend.restorePendingSend()` восстанавливает исходный clientMessageId после F5;
+конструктор больше не обнуляет восстановленную попытку. История скрывает старые
+subagents/active_subagents при любом варианте сериализации без изменения БД.
+Версии расширения package/lock/manifest согласованы. Актуальный долг — AUDIT-BACKLOG.md.

@@ -27,6 +27,16 @@ class SdUnavailableError(RuntimeError):
         )
 
 
+class SdOutcomeUnknownError(SdUnavailableError):
+    """SD may have accepted a generation request, but its response was lost."""
+
+    def __init__(self, operation: str) -> None:
+        super().__init__(
+            f"SD мог принять запрос {operation}, но ответ не получен. "
+            "Проверьте галерею перед повторным запуском."
+        )
+
+
 class _SdCircuitBreaker:
     """Простой circuit breaker в памяти процесса."""
 
@@ -106,18 +116,31 @@ def sd_post_json(
             resp.raise_for_status()
             _circuit.record_success()
             return resp
-        except (requests.ConnectionError, requests.Timeout) as exc:
+        except requests.ConnectTimeout as exc:
             last_exc = exc
             if attempt < attempts - 1:
                 logger.warning(
-                    "SD %s сеть (%s), retry %d/%d",
+                    "SD %s connect timeout, retry %d/%d",
                     operation,
-                    type(exc).__name__,
                     attempt + 1,
                     attempts,
                 )
                 time.sleep(0.5 * (attempt + 1))
                 continue
+        except (requests.ReadTimeout, requests.Timeout) as exc:
+            _circuit.record_failure()
+            logger.error(
+                "SD %s outcome unknown after response timeout; will not retry",
+                operation,
+            )
+            raise SdOutcomeUnknownError(operation) from exc
+        except requests.ConnectionError as exc:
+            _circuit.record_failure()
+            logger.error(
+                "SD %s connection outcome is not proven pre-send; will not retry",
+                operation,
+            )
+            raise SdOutcomeUnknownError(operation) from exc
         except requests.HTTPError as exc:
             status = exc.response.status_code if exc.response is not None else None
             if status in _RETRYABLE_STATUS and attempt < attempts - 1:

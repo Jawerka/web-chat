@@ -298,70 +298,123 @@ class LLMClient:
 
         Вызывает on_text_delta / on_reasoning_delta для фрагментов ответа.
         """
-        model_name = await self.resolve_model(model)
-        try:
-            stream = await self._client.chat.completions.create(
-                model=model_name,
-                messages=messages,
-                tools=tools if tools is not None else TOOL_DEFINITIONS,
-                tool_choice="auto",
-                stream=True,
-            )
-        except Exception as exc:
-            log_event(
-                logger,
-                "llm_error",
-                "LLM stream request failed",
-                level=logging.ERROR,
-                model=model_name,
-                base_url=redact_url(self._base_url),
-                error=str(exc)[:500],
-            )
-            raise LLMError(f"Ошибка стриминга LLM: {exc}") from exc
-
         content_parts: list[str] = []
         reasoning_parts: list[str] = []
         tool_calls_acc: dict[int, dict[str, Any]] = {}
         finish_reason: str | None = None
+        stream = None
+        cancel_task = (
+            asyncio.create_task(cancel_event.wait()) if cancel_event is not None else None
+        )
 
-        async for chunk in stream:
+        class StreamCancelled(Exception):
+            pass
+
+        async def close_stream(response):
+            # SDK AsyncStream.close; aclose также поддерживает async generators в тестах.
+            close = getattr(response, "close", None) or getattr(response, "aclose", None)
+            if close is not None:
+                await close()
+
+        async def wait_step(awaitable, *, owns_response=False):
+            task = asyncio.ensure_future(awaitable)
+            transferred = False
+            try:
+                if cancel_task is None:
+                    result = await task
+                else:
+                    done, _ = await asyncio.wait(
+                        {task, cancel_task}, return_when=asyncio.FIRST_COMPLETED,
+                    )
+                    if task not in done:
+                        raise StreamCancelled()
+                    result = task.result()
+                transferred = True
+                return result
+            finally:
+                if not task.done():
+                    task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+                # Создание могло завершиться одновременно с внешней отменой владельца.
+                if owns_response and not transferred and not task.cancelled():
+                    if task.exception() is None:
+                        await close_stream(task.result())
+
+        try:
             if cancel_event is not None and cancel_event.is_set():
-                break
-            if not chunk.choices:
-                continue
-            choice = chunk.choices[0]
-            delta = choice.delta
-            if choice.finish_reason:
-                finish_reason = choice.finish_reason
+                raise StreamCancelled()
+            model_name = await wait_step(self.resolve_model(model))
+            if cancel_event is not None and cancel_event.is_set():
+                raise StreamCancelled()
+            try:
+                stream = await wait_step(self._client.chat.completions.create(
+                    model=model_name,
+                    messages=messages,
+                    tools=tools if tools is not None else TOOL_DEFINITIONS,
+                    tool_choice="auto",
+                    stream=True,
+                ), owns_response=True)
+            except StreamCancelled:
+                raise
+            except Exception as exc:
+                log_event(
+                    logger, "llm_error", "LLM stream request failed", level=logging.ERROR,
+                    model=model_name, base_url=redact_url(self._base_url), error=str(exc)[:500],
+                )
+                raise LLMError(f"Ошибка стриминга LLM: {exc}") from exc
 
-            reasoning_piece = _stream_delta_reasoning(delta)
-            if reasoning_piece:
-                reasoning_parts.append(reasoning_piece)
-                if on_reasoning_delta is not None:
-                    await on_reasoning_delta(reasoning_piece)
+            iterator = stream.__aiter__()
+            while cancel_event is None or not cancel_event.is_set():
+                try:
+                    chunk = await wait_step(anext(iterator))
+                except StopAsyncIteration:
+                    break
+                if cancel_event is not None and cancel_event.is_set():
+                    break
+                if not chunk.choices:
+                    continue
+                choice = chunk.choices[0]
+                delta = choice.delta
+                if choice.finish_reason:
+                    finish_reason = choice.finish_reason
 
-            if delta.content:
-                content_parts.append(delta.content)
-                if on_text_delta is not None:
-                    await on_text_delta(delta.content)
+                reasoning_piece = _stream_delta_reasoning(delta)
+                if reasoning_piece:
+                    reasoning_parts.append(reasoning_piece)
+                    if on_reasoning_delta is not None:
+                        await on_reasoning_delta(reasoning_piece)
 
-            if delta.tool_calls:
-                for tc in delta.tool_calls:
-                    idx = tc.index if tc.index is not None else 0
-                    if idx not in tool_calls_acc:
-                        tool_calls_acc[idx] = {
-                            "id": "",
-                            "type": "function",
-                            "function": {"name": "", "arguments": ""},
-                        }
-                    acc = tool_calls_acc[idx]
-                    if tc.id:
-                        acc["id"] = tc.id
-                    if tc.function:
-                        if tc.function.name:
-                            acc["function"]["name"] += tc.function.name
-                        if tc.function.arguments:
-                            acc["function"]["arguments"] += tc.function.arguments
+                if delta.content:
+                    content_parts.append(delta.content)
+                    if on_text_delta is not None:
+                        await on_text_delta(delta.content)
+
+                if delta.tool_calls:
+                    for tc in delta.tool_calls:
+                        idx = tc.index if tc.index is not None else 0
+                        if idx not in tool_calls_acc:
+                            tool_calls_acc[idx] = {
+                                "id": "",
+                                "type": "function",
+                                "function": {"name": "", "arguments": ""},
+                            }
+                        acc = tool_calls_acc[idx]
+                        if tc.id:
+                            acc["id"] = tc.id
+                        if tc.function:
+                            if tc.function.name:
+                                acc["function"]["name"] += tc.function.name
+                            if tc.function.arguments:
+                                acc["function"]["arguments"] += tc.function.arguments
+
+        except StreamCancelled:
+            pass
+        finally:
+            if cancel_task is not None:
+                cancel_task.cancel()
+                await asyncio.gather(cancel_task, return_exceptions=True)
+            if stream is not None:
+                await close_stream(stream)
 
         tool_calls = [tool_calls_acc[i] for i in sorted(tool_calls_acc)]
         reasoning_text = "".join(reasoning_parts).strip() or None
@@ -403,6 +456,9 @@ class LLMClient:
     def parse_tool_arguments(arguments: str) -> dict[str, Any]:
         """Разобрать JSON аргументов tool call."""
         try:
-            return json.loads(arguments) if arguments else {}
-        except json.JSONDecodeError as exc:
-            raise LLMError(f"Некорректные аргументы tool: {arguments}") from exc
+            parsed = json.loads(arguments)
+        except (json.JSONDecodeError, TypeError) as exc:
+            raise LLMError("Аргументы инструмента должны быть JSON-объектом") from exc
+        if not isinstance(parsed, dict):
+            raise LLMError("Аргументы инструмента должны быть JSON-объектом")
+        return parsed

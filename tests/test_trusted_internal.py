@@ -178,13 +178,14 @@ async def test_media_llm_denied_without_trust(
 
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         resp = await ac.get(f"/media/asset/{uuid.uuid4()}/llm")
-        assert resp.status_code == 401
+        # Asset existence is intentionally hidden from untrusted callers.
+        assert resp.status_code == 404
 
     await dispose_database()
 
 
 @pytest.mark.asyncio
-async def test_health_logs_via_trusted_loopback(
+async def test_health_logs_via_trusted_loopback_requires_session(
     client: AsyncClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -192,7 +193,7 @@ async def test_health_logs_via_trusted_loopback(
     monkeypatch.setattr(settings, "trusted_internal_allow_loopback", True)
     refresh_trusted_internal_from_settings()
     response = await client.get("/api/health/logs?limit=50")
-    assert response.status_code == 200
+    assert response.status_code == 401
 
 
 @pytest.mark.asyncio

@@ -128,8 +128,9 @@
 
   const MESSAGE_STATUS_HTML = `
   <div class="message-status" role="status" aria-live="polite">
-    <div class="message-status-preview-wrap hidden" aria-hidden="true">
-      <img class="message-status-preview" alt="" decoding="async" />
+    <div class="message-status-preview-wrap hidden" aria-hidden="true" data-active-preview-index="0">
+      <img class="message-status-preview is-active" data-preview-buffer="0" alt="" decoding="async" />
+      <img class="message-status-preview is-buffer" data-preview-buffer="1" alt="" decoding="async" />
     </div>
     <div class="message-status-pill">
       <span class="message-status-dots" aria-hidden="true">
@@ -141,136 +142,7 @@
       </div>
       <span class="message-status-percent" aria-hidden="true"></span>
     </div>
-    <ul class="message-subagents hidden" aria-label="Субагенты"></ul>
   </div>`;
-
-  const SUBAGENT_ROLE_LABELS = {
-    image: 'изображение',
-    document: 'документ',
-    web: 'сеть',
-    general: 'субагент',
-  };
-  const SUBAGENT_STAGE_LABELS = {
-    llm: 'модель',
-    tool: 'инструмент',
-    fold: 'свёртка',
-  };
-  const SUBAGENT_LIVE_STATUSES = new Set(['queued', 'running']);
-  const SUBAGENT_STATUS_LABELS = {
-    queued: 'идёт',
-    running: 'идёт',
-    succeeded: 'готово',
-    failed: 'ошибка',
-    cancelled: 'отмена',
-    rejected: 'отклонён',
-  };
-
-  function formatSubagentStatusLabel(item) {
-    const status = String(item?.status || '').trim();
-    if (SUBAGENT_LIVE_STATUSES.has(status)) return 'идёт';
-    return SUBAGENT_STATUS_LABELS[status] || '';
-  }
-
-  function formatSubagentLine(item, opts = {}) {
-    const includeSummary = opts.includeSummary !== false;
-    const role = SUBAGENT_ROLE_LABELS[item.role] || item.role || 'субагент';
-    const title = String(item.title || '').trim();
-    const stage = SUBAGENT_STAGE_LABELS[item.stage] || item.stage || '';
-    const detail = String(item.detail || '').trim();
-    const summary = String(item.summary || '').trim();
-    const parts = [role];
-    if (title) parts.push(title);
-    if (stage) parts.push(stage);
-    else if (detail) parts.push(detail);
-    else if (includeSummary && summary) parts.push(summary);
-    const statusLabel = formatSubagentStatusLabel(item);
-    if (statusLabel) parts.push(statusLabel);
-    return parts.join(' · ');
-  }
-
-  function renderSubagentStatus(statusEl, subagents) {
-    if (!statusEl) return;
-    let list = statusEl.querySelector('.message-subagents');
-    if (!list) {
-      list = document.createElement('ul');
-      list.className = 'message-subagents hidden';
-      list.setAttribute('aria-label', 'Субагенты');
-      statusEl.appendChild(list);
-    }
-    const items = Array.isArray(subagents)
-      ? subagents.filter((s) => s && s.id)
-      : [];
-    list.replaceChildren();
-    if (!items.length) {
-      list.classList.add('hidden');
-      return;
-    }
-    items.forEach((s) => {
-      const li = document.createElement('li');
-      li.className = 'message-subagent';
-      const status = String(s.status || '').trim();
-      li.dataset.subagentId = String(s.id);
-      if (status) {
-        li.dataset.status = status;
-        li.classList.add(`is-${status}`);
-      }
-      const summary = String(s.summary || '').trim();
-      const isLive = SUBAGENT_LIVE_STATUSES.has(status);
-      if (!isLive && summary) {
-        const details = document.createElement('details');
-        details.className = 'message-reasoning';
-        const sumEl = document.createElement('summary');
-        sumEl.className = 'message-reasoning-summary';
-        sumEl.textContent = formatSubagentLine(s, { includeSummary: false });
-        const body = document.createElement('pre');
-        body.className = 'message-reasoning-body';
-        body.textContent = summary;
-        details.appendChild(sumEl);
-        details.appendChild(body);
-        li.appendChild(details);
-      } else {
-        li.textContent = formatSubagentLine(s);
-      }
-      list.appendChild(li);
-    });
-    list.classList.remove('hidden');
-    statusEl.classList.remove('hidden');
-  }
-
-  function historySubagentItems(contentJson) {
-    const raw = contentJson && Array.isArray(contentJson.subagents)
-      ? contentJson.subagents
-      : [];
-    return raw.filter((s) => s && s.id);
-  }
-
-  function attachHistorySubagentBadge(el, contentJson) {
-    if (!el) return;
-    const items = historySubagentItems(contentJson);
-    const existingStatus = el.querySelector('.message-status');
-    if (!items.length) {
-      if (existingStatus && !existingStatus.querySelector('.message-status-pill')) {
-        existingStatus.remove();
-      } else if (existingStatus) {
-        renderSubagentStatus(existingStatus, []);
-        const list = existingStatus.querySelector('.message-subagents');
-        if (!list || list.classList.contains('hidden')) {
-          existingStatus.classList.add('hidden');
-        }
-      }
-      return;
-    }
-    let statusEl = existingStatus;
-    if (!statusEl) {
-      statusEl = document.createElement('div');
-      statusEl.className = 'message-status';
-      statusEl.setAttribute('role', 'status');
-      el.appendChild(statusEl);
-    }
-    const pill = statusEl.querySelector('.message-status-pill');
-    if (pill) pill.classList.add('hidden');
-    renderSubagentStatus(statusEl, items);
-  }
 
   async function load(app, opts = {}) {
     // Perf: при лагах на 80–100+ сообщениях — замер DevTools Performance;
@@ -790,7 +662,6 @@
       for (const url of urls) grid.appendChild(createImage(app, url, { scrollOnLoad: false }));
       el.appendChild(grid);
     }
-    attachHistorySubagentBadge(el, contentJson);
     const ragBlock = WebChatMessageBlocks.buildMessageRagSources(ragHits);
     if (ragBlock) el.appendChild(ragBlock);
     const webHits = contentJson?.web_sources;
@@ -1200,7 +1071,6 @@
   }
 
   function setGridImages(app, grid, urls) {
-    grid.innerHTML = '';
     const unique = [];
     const seen = new Set();
     for (const raw of urls || []) {
@@ -1210,8 +1080,34 @@
       seen.add(key);
       unique.push(resolved);
     }
-    for (const resolved of unique) {
-      grid.appendChild(createImage(app, resolved));
+
+    // Keep frames for unchanged URLs. Stream/status refreshes often re-render the
+    // message while its images are still loading; replacing them restarts each load.
+    const existing = new Map();
+    for (const frame of [...grid.children]) {
+      const img = frame.querySelector('img');
+      const key = imageUrlKey(img?.dataset.url || img?.getAttribute('src') || frame.dataset.fullUrl);
+      if (!key || existing.has(key)) {
+        frame.remove();
+      } else {
+        existing.set(key, frame);
+      }
+    }
+
+    const desired = new Set(unique.map(imageUrlKey));
+    for (const [key, frame] of existing) {
+      if (!desired.has(key)) {
+        frame.remove();
+        existing.delete(key);
+      }
+    }
+
+    let cursor = grid.firstElementChild;
+    for (const url of unique) {
+      const key = imageUrlKey(url);
+      const frame = existing.get(key) || createImage(app, url);
+      if (frame !== cursor) grid.insertBefore(frame, cursor);
+      cursor = frame.nextElementSibling;
     }
     return unique.length;
   }
@@ -1220,7 +1116,7 @@
     let added = 0;
     for (const raw of urls || []) {
       const resolved = mediaFullUrl(raw);
-      if (!resolved || gridHasImageKey(grid, resolved)) continue;
+      if (!resolved || gridHasImageKey(app, grid, resolved)) continue;
       grid.appendChild(createImage(app, resolved));
       added += 1;
     }
@@ -1234,11 +1130,11 @@
   function syncStreamImagesFromServer(app, urls) {
     if (!app.streamImagesEl || !urls?.length) return;
     if (app.streamImagesEl.children.length === 0) {
-      setGridImages(app.streamImagesEl, urls);
+      setGridImages(app, app.streamImagesEl, urls);
     } else {
-      appendImagesToGrid(app.streamImagesEl, urls);
+      appendImagesToGrid(app, app.streamImagesEl, urls);
     }
-    syncAssistantLayoutClasses(app.streamEl);
+    syncAssistantLayoutClasses(app, app.streamEl);
   }
 
   function createImage(app, url, { scrollOnLoad = true } = {}) {
@@ -1450,8 +1346,6 @@
     fillAssistantBubble,
     ensureAssistantStreamShell,
     syncAssistantLayoutClasses,
-    renderSubagentStatus,
-    attachHistorySubagentBadge,
     buildAssistantDraftRow,
     appendAssistantDraftRow,
     buildUserRow,

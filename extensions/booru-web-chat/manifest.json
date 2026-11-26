@@ -1,9 +1,15 @@
 {
   "manifest_version": 3,
   "name": "Booru → web-chat",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "Copy booru tags and open the post image in a new web-chat conversation",
-  "permissions": ["activeTab", "scripting", "storage", "cookies"],
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage",
+    "cookies",
+    "declarativeNetRequestWithHostAccess"
+  ],
   "host_permissions": [
     "*://*.e621.net/*",
     "*://*.e926.net/*",
@@ -14,9 +20,22 @@
     "*://*.reddit.com/*",
     "*://*.redd.it/*",
     "*://derpicdn.net/*",
-    "http://192.168.88.44:8090/*"
+    "*://civitai.red/*",
+    "*://*.civitai.com/*",
+    "*://image.civitai.com/*",
+    "http://192.168.88.38:8090/*",
+    "http://chat.reembow.home/*"
   ],
   "optional_host_permissions": ["http://*/*", "https://*/*"],
+  "declarative_net_request": {
+    "rule_resources": [
+      {
+        "id": "cdn_referer",
+        "enabled": true,
+        "path": "rules.json"
+      }
+    ]
+  },
   "options_ui": {
     "page": "src/options.html",
     "open_in_tab": false

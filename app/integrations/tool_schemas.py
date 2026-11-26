@@ -27,7 +27,11 @@ class GenerateImageArgs(_ToolArgsBase):
     restore_faces: bool = False
     tiling: bool = False
     description: str = ""
-    count: int = Field(default=1, ge=1, le=settings.sd_txt2img_max_n_iter)
+    count: int = Field(
+        default=1,
+        ge=1,
+        le=min(settings.sd_txt2img_max_n_iter, settings.max_generated_images_per_turn),
+    )
 
 
 class Img2ImgArgs(_ToolArgsBase):
@@ -75,19 +79,6 @@ class SearchConversationDocumentsArgs(_ToolArgsBase):
     top_k: int | None = Field(default=None, ge=1, le=10)
 
 
-class SpawnSubagentArgs(_ToolArgsBase):
-    role: str
-    task: str
-    brief: str | None = None
-    attachment_ids: list[str] = Field(default_factory=list)
-    image_urls: list[str] = Field(default_factory=list)
-    urls: list[str] = Field(default_factory=list)
-
-
-class FetchUrlArgs(_ToolArgsBase):
-    url: str
-
-
 class WebSearchArgs(_ToolArgsBase):
     query: str
 
@@ -99,9 +90,7 @@ _TOOL_SCHEMAS: dict[str, type[BaseModel]] = {
     "get_gallery": GetGalleryArgs,
     "extract_text": ExtractTextArgs,
     "search_conversation_documents": SearchConversationDocumentsArgs,
-    "fetch_url": FetchUrlArgs,
     "web_search": WebSearchArgs,
-    "spawn_subagent": SpawnSubagentArgs,
 }
 
 
@@ -115,10 +104,12 @@ def validate_tool_arguments(name: str, arguments: dict[str, Any]) -> dict[str, A
     Raises:
         ValueError: неизвестный инструмент или невалидные аргументы.
     """
+    if not isinstance(arguments, dict):
+        raise ValueError("Аргументы инструмента должны быть JSON-объектом")
     schema = _TOOL_SCHEMAS.get(name)
     if schema is None:
         raise ValueError(f"Неизвестный инструмент: {name}")
     try:
-        return schema.model_validate(arguments or {}).model_dump()
+        return schema.model_validate(arguments).model_dump()
     except Exception as exc:
         raise ValueError(f"Некорректные аргументы {name}: {exc}") from exc

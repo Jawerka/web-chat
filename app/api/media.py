@@ -11,10 +11,10 @@ from fastapi.responses import FileResponse, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.media_access import media_request_user
-from app.security.trusted_internal import is_trusted_internal_request
 from app.db.repositories import AttachmentRepository, MediaAssetRepository
 from app.db.session import get_db
 from app.integrations.media_utils import resolve_generated_file, resolve_upload_file
+from app.security.trusted_internal import is_trusted_internal_request
 from app.services.media_service import MediaService
 from app.services.request_user import RequestUser
 

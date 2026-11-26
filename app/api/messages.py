@@ -10,17 +10,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.schemas import AttachmentOut, MessageOut, MessageUpdate
-from app.db.models import MessageRole
+from app.db.models import Message, MessageRole
 from app.db.repositories import (
     AttachmentRepository,
     MessageRepository,
-    SubagentRunRepository,
 )
 from app.db.session import get_db
-from app.services.agent.subagent.snapshot import (
-    apply_reconciled_subagents_to_content_json,
-    map_runs_to_first_assistant,
-)
 from app.services.attachment_service import AttachmentService
 from app.services.conversation_access import get_accessible_conversation
 from app.services.media_service import MediaService
@@ -36,14 +31,43 @@ def _message_out(m, *, content_json: dict | None | object = _CONTENT_JSON_UNSET)
     content_text = m.content_text
     if m.role == MessageRole.USER and content_text:
         content_text = strip_img2img_gen_preset_prefix(content_text)
+    payload = m.content_json if content_json is _CONTENT_JSON_UNSET else content_json
+    if isinstance(payload, dict):
+        payload = {key: value for key, value in payload.items()
+                   if key not in {"subagents", "active_subagents"}}
     return MessageOut(
         id=m.id,
         conversation_id=m.conversation_id,
         role=m.role.value,
         content_text=content_text,
-        content_json=m.content_json if content_json is _CONTENT_JSON_UNSET else content_json,
+        content_json=payload,
         created_at=m.created_at,
     )
+
+
+async def _accessible_message(
+    db: AsyncSession,
+    conversation_id: uuid.UUID,
+    message_id: uuid.UUID,
+    user: RequestUser | None,
+) -> Message:
+    """Проверить владельца беседы до чтения и изменения сообщения."""
+    if await get_accessible_conversation(db, conversation_id, user) is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Сообщение не найдено")
+    message = await MessageRepository(db).get_by_id(message_id)
+    if message is None or message.conversation_id != conversation_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Сообщение не найдено")
+    return message
+
+
+def _require_idle_message_conversation(conversation_id: uuid.UUID) -> None:
+    """Не менять историю активного хода через PATCH/DELETE."""
+    from app.api.ws_manager import manager
+
+    if manager.is_busy(conversation_id):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="Уже выполняется генерация",
+        )
 
 
 @router.get("/{conversation_id}/messages", response_model=list[MessageOut])
@@ -79,10 +103,6 @@ async def list_messages(
         limit=limit,
         before_id=before,
     )
-    runs_by_user = await SubagentRunRepository(db).list_grouped_by_source_user_message(
-        conversation_id,
-    )
-    runs_by_assistant = map_runs_to_first_assistant(messages, runs_by_user)
     media = MediaService(db)
     out: list[MessageOut] = []
     for m in messages:
@@ -99,15 +119,7 @@ async def list_messages(
                 content_text=enriched_text if enriched_text is not None else m.content_text,
                 content_json=enriched_json if enriched_json is not None else m.content_json,
             )
-        dto_json = m.content_json
-        if m.role == MessageRole.ASSISTANT:
-            dto_json = apply_reconciled_subagents_to_content_json(
-                m.content_json,
-                runs_by_assistant.get(m.id, ()),
-            )
-            out.append(_message_out(m, content_json=dto_json))
-        else:
-            out.append(_message_out(m))
+        out.append(_message_out(m))
     return out
 
 
@@ -119,12 +131,10 @@ async def list_message_attachments(
     conversation_id: uuid.UUID,
     message_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
+    user: RequestUser | None = Depends(get_request_user),
 ) -> list[AttachmentOut]:
     """Вложения сообщения (для редактирования user-сообщения в UI)."""
-    msg_repo = MessageRepository(db)
-    message = await msg_repo.get_by_id(message_id)
-    if message is None or message.conversation_id != conversation_id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Сообщение не найдено")
+    await _accessible_message(db, conversation_id, message_id, user)
 
     att_repo = AttachmentRepository(db)
     service = AttachmentService(db)
@@ -147,12 +157,12 @@ async def update_message(
     message_id: uuid.UUID,
     body: MessageUpdate,
     db: AsyncSession = Depends(get_db),
+    user: RequestUser | None = Depends(get_request_user),
 ) -> MessageOut:
     """Изменить текст сообщения (user или assistant)."""
+    message = await _accessible_message(db, conversation_id, message_id, user)
+    _require_idle_message_conversation(conversation_id)
     msg_repo = MessageRepository(db)
-    message = await msg_repo.get_by_id(message_id)
-    if message is None or message.conversation_id != conversation_id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Сообщение не найдено")
 
     text = body.content_text.strip()
     if not text:
@@ -197,12 +207,12 @@ async def delete_message(
         description="Удалить также все сообщения после этого",
     ),
     db: AsyncSession = Depends(get_db),
+    user: RequestUser | None = Depends(get_request_user),
 ) -> None:
     """Удалить сообщение; при cascade — и все последующие."""
+    message = await _accessible_message(db, conversation_id, message_id, user)
+    _require_idle_message_conversation(conversation_id)
     msg_repo = MessageRepository(db)
-    message = await msg_repo.get_by_id(message_id)
-    if message is None or message.conversation_id != conversation_id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Сообщение не найдено")
 
     if cascade:
         await msg_repo.delete_message_and_following(message)

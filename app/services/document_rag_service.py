@@ -170,8 +170,7 @@ def build_rag_context_block(hits: list[dict], *, max_chars: int | None = None) -
     used = len(lines[0])
     for hit in hits:
         line = (
-            f"- [{hit['file_name']} #{hit['chunk_index']}] "
-            f"{hit['snippet'].replace(chr(10), ' ')}"
+            f"- [{hit['file_name']} #{hit['chunk_index']}] {hit['snippet'].replace(chr(10), ' ')}"
         )
         if used + len(line) + 1 > limit:
             break
@@ -192,7 +191,8 @@ async def append_document_rag_to_system(
     Дополнить system prompt top-K фрагментами документов.
 
     Returns:
-        (system_prompt, hits) — hits для UI/``content_json.rag_sources`` (пустой, если RAG не применялся).
+        (system_prompt, hits) — hits для UI/``content_json.rag_sources``
+        (пустой, если RAG не применялся).
     """
     if not settings.rag_enabled:
         return system_prompt, []

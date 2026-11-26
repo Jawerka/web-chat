@@ -1,31 +1,28 @@
-"""
-Очередь тяжёлых синхронных операций (SD HTTP, extract PDF) — P1.2.
-
-Ограничивает параллелизм отдельным пулом потоков, чтобы не забивать
-default executor и не блокировать event loop при нескольких вкладках.
-"""
+"""Ограниченная очередь тяжёлых синхронных операций и её жизненный цикл."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import time
+from collections.abc import Callable
+from concurrent.futures import Future as ThreadFuture
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
-from typing import Any, Callable, TypeVar
+from dataclasses import dataclass, field
+from typing import Any, TypeVar
 
 from app.config import settings
 
 logger = logging.getLogger(__name__)
-
 T = TypeVar("T")
 
 
 class JobCancelled(Exception):
-    """Операция отменена через cancel_event до или после выполнения."""
+    """Операция отменена до/после исполнения или при остановке очереди."""
 
 
 class ShutdownInProgress(Exception):
-    """Сервер завершает работу — новые heavy jobs не принимаются."""
+    """Очередь остановлена либо прежняя физическая работа ещё не завершилась."""
 
 
 @dataclass
@@ -35,62 +32,96 @@ class _Job:
     kwargs: dict[str, Any]
     cancel_event: asyncio.Event | None
     future: asyncio.Future[T]
+    queued_at: float = field(default_factory=time.monotonic)
+    started_at: float | None = None
 
 
 class HeavyJobQueue:
-    """asyncio.Queue + выделенный ThreadPoolExecutor."""
+    """asyncio-очередь с выделенным пулом и ограниченной остановкой ожиданий."""
 
     def __init__(self, workers: int) -> None:
         self._workers = max(1, workers)
         self._queue: asyncio.Queue[_Job[Any] | None] = asyncio.Queue()
+        self._executor: ThreadPoolExecutor | None = None
+        self._worker_tasks: list[asyncio.Task[None]] = []
+        self._active_jobs: dict[int, _Job[Any]] = {}
+        self._pending_jobs: dict[int, _Job[Any]] = {}
+        self._submitted_futures: set[ThreadFuture[Any]] = set()
+        self._started = False
+        self._shutting_down = False
+        self._stopping = False
+
+    def begin_shutdown(self) -> None:
+        """Запретить новые запросы до остановки."""
+        self._shutting_down = True
+
+    async def start(self) -> None:
+        """Явно запустить чистую очередь, не создавая пул поверх старой работы."""
+        if self._stopping:
+            raise ShutdownInProgress()
+        if self._started:
+            if self._shutting_down:
+                raise ShutdownInProgress()
+            return
+        self._submitted_futures = {f for f in self._submitted_futures if not f.done()}
+        if self._submitted_futures or any(not task.done() for task in self._worker_tasks):
+            raise ShutdownInProgress()
+        self._queue = asyncio.Queue()
         self._executor = ThreadPoolExecutor(
             max_workers=self._workers,
             thread_name_prefix="heavy-job",
         )
-        self._worker_tasks: list[asyncio.Task[None]] = []
-        self._started = False
+        self._active_jobs.clear()
+        self._pending_jobs.clear()
+        self._worker_tasks.clear()
         self._shutting_down = False
-
-    def begin_shutdown(self) -> None:
-        """Запретить постановку новых задач (graceful shutdown)."""
-        self._shutting_down = True
-
-    async def start(self) -> None:
-        if self._started:
-            return
         self._started = True
         for index in range(self._workers):
             self._worker_tasks.append(asyncio.create_task(self._worker_loop(index)))
         logger.info("HeavyJobQueue: %d worker(s)", self._workers)
 
+    @staticmethod
+    def _cancel_job(job: _Job[Any]) -> None:
+        if not job.future.done():
+            job.future.set_exception(JobCancelled())
+
     async def stop(self, *, drain_timeout: float | None = None) -> None:
-        if not self._started:
+        """Ограничить drain и отменить ожидания; работающий поток не уничтожается."""
+        if self._stopping:
             return
+        self._stopping = True
         self._shutting_down = True
-        timeout = (
-            settings.shutdown_drain_sec
-            if drain_timeout is None
-            else drain_timeout
-        )
-
-        if timeout > 0 and self._queue.qsize() > 0:
-            try:
-                await asyncio.wait_for(self._queue.join(), timeout=timeout)
-            except asyncio.TimeoutError:
-                logger.warning(
-                    "HeavyJobQueue: drain timeout (≈%d в очереди)",
-                    self._queue.qsize(),
-                )
-                self._fail_queued_jobs()
-
-        for _ in self._worker_tasks:
-            await self._queue.put(None)
-        await asyncio.gather(*self._worker_tasks, return_exceptions=True)
-        self._worker_tasks.clear()
-        self._executor.shutdown(wait=False, cancel_futures=True)
-        self._started = False
-        self._shutting_down = False
-        logger.info("HeavyJobQueue: остановлена")
+        timeout = max(0.0, settings.shutdown_drain_sec if drain_timeout is None else drain_timeout)
+        try:
+            if self._started and timeout > 0:
+                try:
+                    # join учитывает также job, уже вынутую worker из пустой очереди.
+                    await asyncio.wait_for(self._queue.join(), timeout=timeout)
+                except TimeoutError:
+                    logger.warning("HeavyJobQueue: drain timeout, pending=%d", self.pending_count)
+        finally:
+            self._fail_queued_jobs()
+            for job in list(self._active_jobs.values()):
+                self._cancel_job(job)
+            tasks = list(self._worker_tasks)
+            for task in tasks:
+                task.cancel()
+            if tasks:
+                done, pending = await asyncio.wait(tasks, timeout=0.1)
+                if done:
+                    await asyncio.gather(*done, return_exceptions=True)
+                self._worker_tasks = list(pending)
+            if self._executor is not None:
+                self._executor.shutdown(wait=False, cancel_futures=True)
+                self._executor = None
+            # Физические Future остаются до done: start не должен обходить этот барьер.
+            self._submitted_futures = {f for f in self._submitted_futures if not f.done()}
+            self._started = False
+            self._stopping = False
+            logger.info(
+                "HeavyJobQueue: ожидания остановлены, remaining_threads=%d",
+                len(self._submitted_futures),
+            )
 
     def _fail_queued_jobs(self) -> None:
         while True:
@@ -98,11 +129,9 @@ class HeavyJobQueue:
                 job = self._queue.get_nowait()
             except asyncio.QueueEmpty:
                 break
-            if job is None:
-                self._queue.task_done()
-                continue
-            if not job.future.done():
-                job.future.set_exception(JobCancelled())
+            if job is not None:
+                self._pending_jobs.pop(id(job), None)
+                self._cancel_job(job)
             self._queue.task_done()
 
     async def _ensure_started(self) -> None:
@@ -110,36 +139,82 @@ class HeavyJobQueue:
             await self.start()
 
     async def _worker_loop(self, worker_id: int) -> None:
-        loop = asyncio.get_running_loop()
         while True:
             job = await self._queue.get()
+            if job is not None:
+                self._pending_jobs.pop(id(job), None)
             try:
                 if job is None:
                     break
-                if job.cancel_event is not None and job.cancel_event.is_set():
-                    job.future.set_exception(JobCancelled())
+                if job.future.done():
                     continue
+                if job.cancel_event is not None and job.cancel_event.is_set():
+                    self._cancel_job(job)
+                    continue
+                job.started_at = time.monotonic()
+                self._active_jobs[worker_id] = job
+                submitted = None
                 try:
-                    result = await loop.run_in_executor(
-                        self._executor,
-                        lambda j=job: j.fn(*j.args, **j.kwargs),
-                    )
+                    if self._executor is None:
+                        raise ShutdownInProgress()
+                    submitted = self._executor.submit(job.fn, *job.args, **job.kwargs)
+                    self._submitted_futures.add(submitted)
+                    result = await asyncio.wrap_future(submitted)
+                except asyncio.CancelledError:
+                    self._cancel_job(job)
+                    raise
                 except Exception as exc:
                     if not job.future.done():
                         job.future.set_exception(exc)
                     continue
-                if job.cancel_event is not None and job.cancel_event.is_set():
-                    job.future.set_exception(JobCancelled())
-                elif not job.future.done():
-                    job.future.set_result(result)
+                finally:
+                    if submitted is not None and submitted.done():
+                        self._submitted_futures.discard(submitted)
+                if not job.future.done():
+                    if job.cancel_event is not None and job.cancel_event.is_set():
+                        self._cancel_job(job)
+                    else:
+                        job.future.set_result(result)
             finally:
+                self._active_jobs.pop(worker_id, None)
                 self._queue.task_done()
         logger.debug("HeavyJobQueue worker %d exit", worker_id)
 
     @property
     def pending_count(self) -> int:
-        """Число задач в очереди (ожидают worker)."""
-        return self._queue.qsize()
+        """Число ожидающих обработчика задач."""
+        return sum(not job.future.done() for job in self._pending_jobs.values())
+
+    def health_snapshot(self) -> dict[str, Any]:
+        """Обезличенное состояние очереди и возраст заданий по monotonic."""
+        now = time.monotonic()
+        pending = [job for job in self._pending_jobs.values() if not job.future.done()]
+        active = list(self._active_jobs.values())
+        self._submitted_futures = {f for f in self._submitted_futures if not f.done()}
+        if self._started:
+            state = "draining" if self._shutting_down else "running"
+        else:
+            state = "stopped" if self._shutting_down else "not_started"
+        waiting_age = max((now - job.queued_at for job in pending), default=0.0)
+        running_age = max(
+            (
+                now - (job.started_at if job.started_at is not None else job.queued_at)
+                for job in active
+            ),
+            default=0.0,
+        )
+        return {
+            "state": state,
+            "accepting": not self._shutting_down,
+            "configured_workers": self._workers,
+            "live_workers": sum(not task.done() for task in self._worker_tasks),
+            "busy_workers": len(active),
+            "pending": len(pending),
+            "oldest_wait_sec": round(max(0.0, waiting_age), 3),
+            "oldest_running_sec": round(max(0.0, running_age), 3),
+            "unfinished_threads": len(self._submitted_futures),
+            "detached_threads": max(0, len(self._submitted_futures) - len(active)),
+        }
 
     async def run_sync(
         self,
@@ -150,24 +225,17 @@ class HeavyJobQueue:
         operation: str = "heavy",
         **kwargs: Any,
     ) -> T:
-        """Поставить синхронную функцию в очередь и дождаться результата."""
+        """Поставить функцию в очередь и дождаться её результата."""
         if self._shutting_down:
             raise ShutdownInProgress()
         await self._ensure_started()
         if cancel_event is not None and cancel_event.is_set():
             raise JobCancelled()
-        loop = asyncio.get_running_loop()
-        future: asyncio.Future[T] = loop.create_future()
-        await self._queue.put(
-            _Job(
-                fn=fn,
-                args=args,
-                kwargs=kwargs,
-                cancel_event=cancel_event,
-                future=future,
-            ),
-        )
-        logger.debug("HeavyJobQueue enqueue: %s (depth≈%d)", operation, self._queue.qsize())
+        future = asyncio.get_running_loop().create_future()
+        job = _Job(fn, args, kwargs, cancel_event, future)
+        self._pending_jobs[id(job)] = job
+        await self._queue.put(job)
+        logger.debug("HeavyJobQueue enqueue: %s (depth≈%d)", operation, self.pending_count)
         try:
             return await future
         except JobCancelled:

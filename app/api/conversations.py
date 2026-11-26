@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import PlainTextResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -289,6 +289,7 @@ async def start_conversation_turn(
 @router.get("/{conversation_id}", response_model=ConversationDetailOut)
 async def get_conversation(
     conversation_id: uuid.UUID,
+    draft_id: str | None = Query(None, max_length=64),
     db: AsyncSession = Depends(get_db),
     user: RequestUser | None = Depends(get_request_user),
 ) -> ConversationDetailOut:
@@ -304,6 +305,7 @@ async def get_conversation(
         db,
         conversation,
         in_progress=conversation.id in busy,
+        draft_id=draft_id,
     )
 
 

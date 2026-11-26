@@ -11,7 +11,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
-import uuid
 from typing import Any
 
 from sqlalchemy import select
@@ -19,7 +18,6 @@ from sqlalchemy import select
 from app.config import settings
 from app.db.models import Attachment, Message, MessageRole
 from app.db.session import async_session_factory, configure_database, init_db
-from app.services.attachment_service import AttachmentService
 from app.services.message_builder import build_user_content
 
 logging.basicConfig(

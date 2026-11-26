@@ -10,8 +10,7 @@ import pytest
 
 from app.integrations.tool_definitions import PRESET_TOOL_NAMES, tools_for_preset_slug
 from app.integrations.tool_executor import ToolExecutor
-from app.services.agent.subagent import web_fetch
-from app.services.agent.subagent.roles import get_role_profile, web_role_tools
+from app.services import web_search_service as web_fetch
 
 
 @pytest.mark.asyncio
@@ -191,17 +190,6 @@ def test_default_preset_includes_web_search() -> None:
 def test_image_document_presets_exclude_web_search() -> None:
     for slug in ("image_gen", "img2img", "document_analysis"):
         assert "web_search" not in PRESET_TOOL_NAMES[slug]
-
-
-def test_web_role_always_has_web_search(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        "app.services.agent.subagent.roles.settings.web_search_url",
-        "",
-    )
-    assert web_role_tools() == ("fetch_url", "web_search")
-    assert "web_search" in get_role_profile("web", depth=1).tool_names
-    general = get_role_profile("general", depth=1)
-    assert "web_search" not in general.tool_names
 
 
 def test_finalize_search_hits_ids_dedupe_snippet_cap() -> None:

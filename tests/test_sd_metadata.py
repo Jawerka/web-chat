@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import base64
 import io
 
-import pytest
 from PIL import Image, PngImagePlugin
 
 from app.services.sd_metadata import extract_sd_metadata_from_bytes

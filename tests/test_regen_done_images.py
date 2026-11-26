@@ -85,3 +85,20 @@ def test_run_regenerate_disables_user_ack() -> None:
     regen = _regen_body()
     assert "expectUserAck: false" in regen
     assert "startStreaming({ expectUserAck: false })" in regen
+
+def test_sync_stream_images_passes_app_to_grid_helpers() -> None:
+    """Resume/poll must not treat URL list as a DOM grid (grid.children iterable)."""
+    body = MESSAGES_JS.split("function syncStreamImagesFromServer")[1].split(
+        "\n  function ",
+        1,
+    )[0]
+    assert "setGridImages(app, app.streamImagesEl, urls)" in body
+    assert "appendImagesToGrid(app, app.streamImagesEl, urls)" in body
+    assert "syncAssistantLayoutClasses(app, app.streamEl)" in body
+    assert "setGridImages(app.streamImagesEl, urls)" not in body
+    assert "appendImagesToGrid(app.streamImagesEl, urls)" not in body
+
+
+def test_append_images_passes_app_to_grid_has_key() -> None:
+    body = MESSAGES_JS.split("function appendImagesToGrid")[1].split("\n  function ", 1)[0]
+    assert "gridHasImageKey(app, grid, resolved)" in body

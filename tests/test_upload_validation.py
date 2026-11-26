@@ -10,7 +10,6 @@ from app.integrations.upload_validation import (
     validate_document_bytes,
     validate_image_bytes,
 )
-
 from tests.helpers import minimal_valid_png_bytes
 
 

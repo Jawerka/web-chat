@@ -42,7 +42,7 @@
     <form id="options-form">
       <label>
         web-chat base URL
-        <input id="web-chat-url" type="url" placeholder="http://192.168.88.44:8090" required />
+        <input id="web-chat-url" type="url" placeholder="http://chat.reembow.home" required />
       </label>
       <label>
         preset slug
@@ -51,8 +51,9 @@
       <button type="submit">Save</button>
     </form>
     <p class="hint">
-      Войдите в web-chat в этом браузере перед использованием расширения. Расширение
-      отправляет session cookie на <code>/api/conversations/from-image</code>.
+      Войдите в web-chat в этом браузере по тому же URL, что указан выше
+      (например <code>http://chat.reembow.home</code>). Расширение шлёт API
+      из вкладки этого origin, cookie на другой адрес не подойдёт.
     </p>
     <p id="status" class="status" hidden></p>
     <script type="module" src="options.js"></script>

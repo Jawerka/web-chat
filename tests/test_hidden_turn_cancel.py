@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import subprocess
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -26,9 +27,6 @@ TOOL_EXECUTOR_PY = (REPO_ROOT / "app" / "integrations" / "tool_executor.py").rea
 HANDLER_PY = (REPO_ROOT / "app" / "services" / "agent" / "tool_call_handler.py").read_text(
     encoding="utf-8",
 )
-RUNNER_PY = (REPO_ROOT / "app" / "services" / "agent" / "subagent" / "runner.py").read_text(
-    encoding="utf-8",
-)
 
 MINIMAL_PNG = __import__("base64").b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
@@ -43,9 +41,15 @@ def _fn_body(src: str, start: str, end: str) -> str:
 
 
 def test_start_streaming_bumps_epoch_and_awaits_ack() -> None:
-    fn = _fn_body(STREAM_JS, "function startStreaming(app) {", "function renderStreamTextToBubble")
-    assert "_generationSyncEpoch" in fn
-    assert "_awaitingGenerationAck = true" in fn
+    script = REPO_ROOT / "tests" / "js" / "streaming-controller.test.mjs"
+    result = subprocess.run(
+        ["node", "--test", str(script)],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_sync_idle_complete_skips_unacked_or_stale_epoch() -> None:
@@ -123,9 +127,6 @@ def test_tool_handlers_reraises_turn_cancelled() -> None:
     )[0]
     assert "except TurnCancelled:" in handler_run
     assert "raise" in handler_run.split("except TurnCancelled:")[1].split("except")[0]
-    worker = RUNNER_PY.split("result = await worker_executor.run", 1)[1][:1200]
-    assert "except TurnCancelled:" in worker
-    assert "raise" in worker.split("except TurnCancelled:")[1].split("except")[0]
 
 
 @pytest.mark.asyncio

@@ -23,8 +23,6 @@ from app.db.models import (
     Preset,
     PromptMacro,
     PromptMacroCategory,
-    SubagentRun,
-    SubagentRunStatus,
     User,
     UserRole,
 )
@@ -464,6 +462,24 @@ class MediaAssetRepository:
         row = await self._session.execute(stmt)
         return row.scalar_one_or_none() is not None
 
+    async def get_media_read_metadata(self, asset_id: uuid.UUID):
+        """Access-control fields only; deliberately excludes all image BLOBs."""
+        from types import SimpleNamespace
+
+        stmt = select(
+            MediaAsset.id,
+            MediaAsset.gallery_kind,
+            MediaAsset.owner_user_id,
+        ).where(MediaAsset.id == asset_id).limit(1)
+        row = (await self._session.execute(stmt)).one_or_none()
+        if row is None:
+            return None
+        return SimpleNamespace(
+            id=row.id,
+            gallery_kind=row.gallery_kind,
+            owner_user_id=row.owner_user_id,
+        )
+
     async def get_cached_llm_data(self, asset_id: uuid.UUID) -> tuple[bytes, str] | None:
         """Только llm_data + mime_type, без загрузки data/thumb_data (P4.3)."""
         stmt = (
@@ -576,6 +592,47 @@ class MediaAssetRepository:
                 )
             )
         return rows
+
+    async def list_gallery_metadata_page(
+        self,
+        *,
+        after_id: uuid.UUID | None,
+        limit: int,
+    ) -> list[GalleryAssetMeta]:
+        """Read a stable UUID-ordered metadata page without image BLOBs."""
+        stmt = select(
+            MediaAsset.id,
+            MediaAsset.mime_type,
+            MediaAsset.original_name,
+            MediaAsset.created_at,
+            func.length(MediaAsset.data).label("size_bytes"),
+            MediaAsset.thumb_data.isnot(None).label("has_thumb"),
+            MediaAsset.gallery_kind,
+            MediaAsset.gallery_sort_order,
+            MediaAsset.sd_prompt,
+            MediaAsset.sd_negative,
+            MediaAsset.sd_params,
+        ).where(MediaAsset.mime_type.like("image/%"))
+        if after_id is not None:
+            stmt = stmt.where(MediaAsset.id > after_id)
+        stmt = stmt.order_by(MediaAsset.id.asc()).limit(max(1, int(limit)))
+        result = await self._session.execute(stmt)
+        return [
+            GalleryAssetMeta(
+                id=row.id,
+                mime_type=row.mime_type,
+                original_name=row.original_name,
+                created_at=row.created_at,
+                size_bytes=int(row.size_bytes or 0),
+                has_thumb=bool(row.has_thumb),
+                gallery_kind=row.gallery_kind,
+                gallery_sort_order=row.gallery_sort_order,
+                sd_prompt=row.sd_prompt,
+                sd_negative=row.sd_negative,
+                sd_params=row.sd_params,
+            )
+            for row in result.all()
+        ]
 
     async def upload_gallery_has_custom_order(self, owner_user_id: uuid.UUID) -> bool:
         stmt = (
@@ -763,6 +820,7 @@ class AttachmentRepository:
         storage_path: str,
         conversation_id: uuid.UUID | None = None,
         media_asset_id: uuid.UUID | None = None,
+        draft_id: str | None = None,
     ) -> Attachment:
         """Создать запись вложения в БД."""
         attachment = Attachment(
@@ -773,6 +831,7 @@ class AttachmentRepository:
             storage_path=storage_path,
             conversation_id=conversation_id,
             media_asset_id=media_asset_id,
+            draft_id=draft_id,
         )
         self._session.add(attachment)
         await self._session.flush()
@@ -796,14 +855,17 @@ class AttachmentRepository:
         *,
         message_id: uuid.UUID,
         conversation_id: uuid.UUID,
+        draft_id: str | None = None,
     ) -> None:
-        """Привязать вложения к сообщению и беседе."""
+        """Привязать вложения одного draft к сообщению и беседе."""
         for aid in attachment_ids:
             att = await self.get_by_id(aid)
             if att is None:
                 continue
             if att.conversation_id is not None and att.conversation_id != conversation_id:
                 raise ValueError(f"Вложение {aid} принадлежит другой беседе")
+            if att.draft_id is not None and att.draft_id != draft_id:
+                raise ValueError(f"Вложение {aid} принадлежит другому черновику")
             att.message_id = message_id
             att.conversation_id = conversation_id
         await self._session.flush()
@@ -818,26 +880,37 @@ class AttachmentRepository:
     async def list_pending_for_conversation(
         self,
         conversation_id: uuid.UUID,
+        draft_id: str | None = None,
     ) -> list[Attachment]:
-        """Вложения беседы без message_id (черновик composer)."""
-        result = await self._session.execute(
-            select(Attachment).where(
-                Attachment.conversation_id == conversation_id,
-                Attachment.message_id.is_(None),
-            ),
+        """Вложения беседы без message_id, при наличии — только одного draft."""
+        stmt = select(Attachment).where(
+            Attachment.conversation_id == conversation_id,
+            Attachment.message_id.is_(None),
         )
+        if draft_id is not None:
+            stmt = stmt.where(
+                or_(Attachment.draft_id == draft_id, Attachment.draft_id.is_(None)),
+            )
+        result = await self._session.execute(stmt)
         return list(result.scalars().all())
 
     async def delete_pending_for_conversation(
         self,
         conversation_id: uuid.UUID,
+        draft_id: str | None = None,
     ) -> int:
-        """Удалить pending-вложения беседы (message_id IS NULL)."""
+        """Удалить pending-вложения беседы или одного composer draft."""
         import shutil
 
         from app.integrations import media_utils
 
-        pending = await self.list_pending_for_conversation(conversation_id)
+        pending = await self.list_pending_for_conversation(conversation_id, draft_id)
+        if draft_id is None:
+            # Legacy sends may clean up legacy uploads, never a tab-owned draft.
+            pending = [item for item in pending if item.draft_id is None]
+        else:
+            # A tab cleanup must never delete conversation-level import/legacy uploads.
+            pending = [item for item in pending if item.draft_id == draft_id]
         removed = 0
         for att in pending:
             if att.storage_path and not att.media_asset_id:
@@ -961,6 +1034,18 @@ class MessageRepository:
     async def get_by_id(self, message_id: uuid.UUID) -> Message | None:
         return await self._session.get(Message, message_id)
 
+    async def get_by_client_message_id(
+        self, conversation_id: uuid.UUID, client_message_id: uuid.UUID,
+    ) -> Message | None:
+        result = await self._session.execute(
+            select(Message).where(
+                Message.conversation_id == conversation_id,
+                Message.client_message_id == client_message_id,
+                Message.role == MessageRole.USER,
+            ).limit(1)
+        )
+        return result.scalar_one_or_none()
+
     async def create(
         self,
         *,
@@ -968,6 +1053,7 @@ class MessageRepository:
         role: MessageRole,
         content_text: str | None = None,
         content_json: dict | None = None,
+        client_message_id: uuid.UUID | None = None,
     ) -> Message:
         """Создать сообщение."""
         message = Message(
@@ -975,6 +1061,7 @@ class MessageRepository:
             role=role,
             content_text=content_text,
             content_json=content_json,
+            client_message_id=client_message_id,
         )
         self._session.add(message)
         await self._session.flush()
@@ -1344,146 +1431,3 @@ class PromptMacroRepository:
     async def delete(self, macro: PromptMacro) -> None:
         await self._session.delete(macro)
         await self._session.flush()
-
-
-_TASK_MAX_CHARS = 8000
-_IN_PROGRESS_STATUSES = (
-    SubagentRunStatus.QUEUED.value,
-    SubagentRunStatus.RUNNING.value,
-)
-
-
-class SubagentRunRepository:
-    """Запуски субагентов в ходе беседы."""
-
-    def __init__(self, session: AsyncSession) -> None:
-        self._session = session
-
-    async def get_by_id(self, run_id: uuid.UUID) -> SubagentRun | None:
-        return await self._session.get(SubagentRun, run_id)
-
-    async def create(
-        self,
-        *,
-        conversation_id: uuid.UUID,
-        source_user_message_id: uuid.UUID,
-        depth: int,
-        role: str,
-        task: str,
-        brief: str | None = None,
-        parent_run_id: uuid.UUID | None = None,
-        status: str = SubagentRunStatus.QUEUED.value,
-    ) -> SubagentRun:
-        from app.config import settings
-
-        brief_limit = int(settings.max_subagent_brief_chars)
-        clipped_task = task if len(task) <= _TASK_MAX_CHARS else task[:_TASK_MAX_CHARS]
-        clipped_brief = None
-        if brief:
-            clipped_brief = brief if len(brief) <= brief_limit else brief[:brief_limit]
-        run = SubagentRun(
-            conversation_id=conversation_id,
-            source_user_message_id=source_user_message_id,
-            parent_run_id=parent_run_id,
-            depth=depth,
-            role=role,
-            status=status,
-            task=clipped_task,
-            brief=clipped_brief,
-        )
-        self._session.add(run)
-        await self._session.flush()
-        await self._session.refresh(run)
-        return run
-
-    async def update_status(
-        self,
-        run: SubagentRun,
-        status: str,
-        *,
-        result_summary: str | None = None,
-        result_json: dict | None = None,
-        trace_json: dict | None = None,
-        error_message: str | None = None,
-        started_at: datetime | None = None,
-        finished_at: datetime | None = None,
-    ) -> SubagentRun:
-        run.status = status
-        if result_summary is not None:
-            run.result_summary = result_summary
-        if result_json is not None:
-            run.result_json = dict(result_json)
-        if trace_json is not None:
-            run.trace_json = dict(trace_json)
-        if error_message is not None:
-            run.error_message = error_message
-        if started_at is not None:
-            run.started_at = started_at
-        if finished_at is not None:
-            run.finished_at = finished_at
-        await self._session.flush()
-        await self._session.refresh(run)
-        return run
-
-    async def list_by_conversation(
-        self,
-        conversation_id: uuid.UUID,
-    ) -> list[SubagentRun]:
-        """Все запуски беседы одним запросом (порядок created_at; без N+1)."""
-        result = await self._session.execute(
-            select(SubagentRun)
-            .where(SubagentRun.conversation_id == conversation_id)
-            .order_by(SubagentRun.created_at),
-        )
-        return list(result.scalars().all())
-
-    async def list_grouped_by_source_user_message(
-        self,
-        conversation_id: uuid.UUID,
-    ) -> dict[uuid.UUID, list[SubagentRun]]:
-        """Запуски беседы, сгруппированные по source_user_message_id (один SELECT)."""
-        grouped: dict[uuid.UUID, list[SubagentRun]] = {}
-        for run in await self.list_by_conversation(conversation_id):
-            grouped.setdefault(run.source_user_message_id, []).append(run)
-        return grouped
-
-    async def list_by_conversation_and_user_message(
-        self,
-        conversation_id: uuid.UUID,
-        source_user_message_id: uuid.UUID,
-    ) -> list[SubagentRun]:
-        result = await self._session.execute(
-            select(SubagentRun)
-            .where(
-                SubagentRun.conversation_id == conversation_id,
-                SubagentRun.source_user_message_id == source_user_message_id,
-            )
-            .order_by(SubagentRun.created_at),
-        )
-        return list(result.scalars().all())
-
-    async def list_in_progress(
-        self,
-        conversation_id: uuid.UUID,
-        source_user_message_id: uuid.UUID | None = None,
-    ) -> list[SubagentRun]:
-        stmt = select(SubagentRun).where(
-            SubagentRun.conversation_id == conversation_id,
-            SubagentRun.status.in_(_IN_PROGRESS_STATUSES),
-        )
-        if source_user_message_id is not None:
-            stmt = stmt.where(
-                SubagentRun.source_user_message_id == source_user_message_id,
-            )
-        stmt = stmt.order_by(SubagentRun.created_at)
-        result = await self._session.execute(stmt)
-        return list(result.scalars().all())
-
-    async def list_by_parent_run_id(self, parent_run_id: uuid.UUID) -> list[SubagentRun]:
-        result = await self._session.execute(
-            select(SubagentRun)
-            .where(SubagentRun.parent_run_id == parent_run_id)
-            .order_by(SubagentRun.created_at),
-        )
-        return list(result.scalars().all())
-

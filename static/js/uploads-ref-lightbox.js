@@ -1,7 +1,7 @@
 /**
  * Лайтбокс галереи загрузок (layout meta-sd-to-markdown).
  */
-/* global escapeHtml */
+/* global escapeHtml, copyTextToClipboard, WebChatToast */
 
 class UploadsRefLightbox {
   constructor() {
@@ -52,7 +52,10 @@ class UploadsRefLightbox {
       this.openZoom();
     });
     this.els.zoom?.addEventListener('click', () => this.closeZoom());
-    this.els.copyAll?.addEventListener('click', () => this.copyAll());
+    this.els.copyAll?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      void this.copyAll(this.els.copyAll);
+    });
     this.els.extract?.addEventListener('click', () => {
       const item = this.current();
       if (item && typeof this.onExtract === 'function') this.onExtract(item);
@@ -75,7 +78,7 @@ class UploadsRefLightbox {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         const field = btn.getAttribute('data-copy');
-        this.copyField(field);
+        void this.copyField(field, btn);
       });
     });
     document.addEventListener('wheel', this._onWheel, { passive: false });
@@ -190,26 +193,101 @@ class UploadsRefLightbox {
     this.els.zoom?.setAttribute('aria-hidden', 'true');
   }
 
-  copyField(field) {
+  _fieldText(field) {
+    const item = this.current();
+    if (!item) return '';
+    const map = {
+      prompt: item.sd_prompt,
+      negative: item.sd_negative,
+      params: item.sd_params,
+    };
+    return String(map[field] || '').trim();
+  }
+
+  _flashCopySuccess(btn) {
+    if (!btn) return;
+    clearTimeout(btn._copyFlashTimer);
+    const prev = {
+      html: btn.innerHTML,
+      title: btn.title,
+      label: btn.getAttribute('aria-label'),
+    };
+    const check =
+      '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>';
+    btn.classList.add('is-copied');
+    btn.innerHTML = check;
+    btn.title = 'Скопировано';
+    btn.setAttribute('aria-label', 'Скопировано');
+    btn._copyFlashTimer = setTimeout(() => {
+      btn.classList.remove('is-copied');
+      btn.innerHTML = prev.html;
+      btn.title = prev.title;
+      if (prev.label) btn.setAttribute('aria-label', prev.label);
+      else btn.removeAttribute('aria-label');
+      btn._copyFlashTimer = null;
+    }, 1600);
+  }
+
+  _copyViaTextarea(el, value) {
+    if (!(el instanceof HTMLTextAreaElement) && !(el instanceof HTMLInputElement)) return false;
+    const prev = el.value;
+    const hadReadonly = el.hasAttribute('readonly');
+    try {
+      if (hadReadonly) el.removeAttribute('readonly');
+      el.value = value;
+      el.focus();
+      el.select();
+      el.setSelectionRange(0, value.length);
+      return !!document.execCommand('copy');
+    } catch {
+      return false;
+    } finally {
+      el.value = prev;
+      if (hadReadonly) el.setAttribute('readonly', '');
+      el.blur();
+    }
+  }
+
+  async _copyText(text, btn, emptyMsg, fieldEl) {
+    const value = String(text || '').trim();
+    if (!value) {
+      if (window.WebChatToast) window.WebChatToast.show(emptyMsg || 'Нечего копировать', 'error');
+      return false;
+    }
+    let ok = typeof window.copyTextToClipboard === 'function'
+      ? await window.copyTextToClipboard(value)
+      : false;
+    if (!ok) ok = this._copyViaTextarea(fieldEl, value);
+    if (ok) {
+      this._flashCopySuccess(btn);
+      return true;
+    }
+    if (window.WebChatToast) window.WebChatToast.show('Не удалось скопировать', 'error');
+    return false;
+  }
+
+  async copyField(field, btn) {
     const map = {
       prompt: this.els.prompt,
       negative: this.els.negative,
       params: this.els.params,
     };
-    const el = map[field];
-    if (el?.value) navigator.clipboard.writeText(el.value);
+    return this._copyText(this._fieldText(field), btn, 'Нечего копировать', map[field]);
   }
 
-  copyAll() {
+  async copyAll(btn) {
     const item = this.current();
-    if (!item) return;
-    const p = item.sd_prompt || '';
-    const n = item.sd_negative || '';
-    const par = item.sd_params || '';
-    let text = p;
-    if (n) text += `\nNegative prompt: ${n}`;
-    if (par) text += `\n${par}`;
-    navigator.clipboard.writeText(text.trim());
+    if (!item) {
+      if (window.WebChatToast) window.WebChatToast.show('Нечего копировать', 'error');
+      return false;
+    }
+    const p = (item.sd_prompt || '').trim();
+    const n = (item.sd_negative || '').trim();
+    const par = (item.sd_params || '').trim();
+    let out = p;
+    if (n) out += '\nNegative prompt: ' + n;
+    if (par) out += '\n' + par;
+    return this._copyText(out, btn || this.els.copyAll, 'Нечего копировать', this.els.prompt);
   }
 
   _onKey(e) {

@@ -155,8 +155,8 @@ def test_img2img_auto_dimensions_from_init(monkeypatch: pytest.MonkeyPatch) -> N
         height=0,
     )
     assert "img2img завершён" in result
-    assert captured["payload"]["width"] == 768
-    assert captured["payload"]["height"] == 768
+    assert captured["payload"]["width"] == 1024
+    assert captured["payload"]["height"] == 1024
 
 
 def _make_png_for_test(w: int, h: int) -> bytes:

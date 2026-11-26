@@ -13,7 +13,8 @@ import uuid
 from app.constants import DEFAULT_CONVERSATION_TITLE
 
 # Единый префикс: виден в сайдбаре, безопасен для LIKE/startswith.
-# Все тесты создают беседы через tests.helpers.api_create_conversation / sync_api_create_conversation.
+# Все тесты создают беседы через helpers.api_create_conversation
+# или helpers.sync_api_create_conversation.
 TEST_CONVERSATION_PREFIX = "[pytest]"
 
 # Строгий шаблон для «лишних» бесед, созданных не через helper

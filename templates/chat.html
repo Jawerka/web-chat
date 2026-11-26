@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="/static/css/shared-ui.css">
   <link rel="stylesheet" href="/static/css/chat-sidebar.css">
   <link rel="stylesheet" href="/static/css/chat-composer.css">
-  <link rel="stylesheet" href="/static/css/chat-messages.css">
+  <link rel="stylesheet" href="/static/css/chat-messages.css?v={{ static_css_v }}">
   <script src="/static/js/theme-boot.js" data-theme-mode="chat"></script>
 </head>
 <body>
@@ -324,7 +324,7 @@
               <div class="chat-input-wrap composer-input-wrap">
                 <textarea id="user-input" class="chat-input" rows="1" placeholder="Сообщение" title="Enter — отправить, Shift+Enter — новая строка" disabled autocomplete="off" spellcheck="true"></textarea>
                 <div class="macro-mention-list hidden" id="macro-mention-list" role="listbox" aria-label="Подсказки @alias"></div>
-              </div>
+</div>
               <div class="composer-toolbar composer-toolbar--end" aria-label="Действия">
                 <div class="composer-tools-wrap">
                   <button
@@ -469,6 +469,7 @@
             <p class="form-hint">OpenAI-compatible endpoint (обычно с суффиксом <code>/v1</code>).</p>
             <label class="settings-field-label" for="llm-model-input">Имя модели</label>
             <input type="text" class="form-input settings-field-input" id="llm-model-input" readonly placeholder="Загрузка…" autocomplete="off">
+            <p id="llm-model-warning" class="form-hint hidden" role="status"></p>
             <label class="settings-toggle-row">
               <span class="settings-toggle-text">
                 <span class="settings-toggle-title">Автовыбор модели</span>
@@ -731,7 +732,7 @@
   <div class="toast-stack" id="toast-stack" aria-live="polite" aria-relevant="additions"></div>
 
   <script src="/static/js/storage-migrate.js"></script>
-  <script src="/static/js/dom-utils.js"></script>
+  <script src="/static/js/dom-utils.js?v={{ static_js_v }}-uuid-http1"></script>
   <script src="/static/js/dompurify.min.js"></script>
   <script src="/static/js/markdown.js"></script>
   <script src="/static/js/datetime.js"></script>
@@ -754,7 +755,7 @@
   <script src="/static/js/base-reconnecting-socket.js"></script>
   <script src="/static/js/chat-ws.js?v={{ static_js_v }}"></script>
   <script src="/static/js/chat-auth.js"></script>
-  <script src="/static/js/chat-composer.js?v={{ static_js_v }}"></script>
+  <script src="/static/js/chat-composer.js?v={{ static_js_v }}-uuid-http1"></script>
   <script src="/static/js/chat-preload-models.js"></script>
   <script src="/static/js/chat-conversations.js"></script>
   <script src="/static/js/gallery-sd-bridge.js"></script>
@@ -762,7 +763,8 @@
   <script src="/static/js/chat-img2img-preset.js"></script>
   <script src="/static/js/chat/constants.js"></script>
   <script src="/static/js/chat/streaming-controller.js?v={{ static_js_v }}"></script>
-  <script src="/static/js/chat/send-controller.js"></script>
+  <script src="/static/js/chat/send-controller.js?v={{ static_js_v }}-uuid-http1"></script>
+  <script src="/static/js/chat/sidebar-controller.js?v={{ static_js_v }}"></script>
   <script src="/static/js/chat.js?v={{ static_js_v }}"></script>
 </body>
 </html>

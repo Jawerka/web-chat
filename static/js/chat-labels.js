@@ -17,7 +17,6 @@ const PROGRESS_STAGE_LABELS = {
   gallery: 'Поиск в галерее…',
   save_media: 'Сохраняю результат…',
   web_search: 'Поиск в интернете…',
-  web_fetch: 'Загрузка страницы…',
 };
 
 /** Человекочитаемые подписи MCP tools (не показывать snake_case в UI). */
@@ -28,8 +27,6 @@ const TOOL_USER_LABELS = {
   extract_text: 'Чтение документа…',
   get_gallery: 'Поиск в галерее…',
   web_search: 'Поиск в интернете…',
-  fetch_url: 'Загрузка страницы…',
-  spawn_subagent: 'Запуск субагента…',
 };
 
 window.PROGRESS_STAGE_LABELS = PROGRESS_STAGE_LABELS;

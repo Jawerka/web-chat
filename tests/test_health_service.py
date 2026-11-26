@@ -147,3 +147,54 @@ async def test_probe_sd_sysinfo_500_still_ok(
     assert probe.status == "ok"
     assert probe.status != "unavailable"
     assert SELECTED in (probe.detail or probe.extra.get("checkpoint", ""))
+
+
+@pytest.mark.asyncio
+async def test_probe_llm_keeps_api_available_on_configured_alias_mismatch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.services.health_service import _probe_llm
+
+    class FakeClient:
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *_args):
+            return None
+        async def get(self, url: str, **_kwargs):
+            return Response(
+                200,
+                request=Request("GET", url),
+                json={"data": [{"id": "api-model"}]},
+            )
+
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **_kwargs: FakeClient())
+    monkeypatch.setattr("app.services.health_service.settings.llm_model", "configured-alias")
+    probe = await _probe_llm()
+    assert probe.status == "ok"
+    assert probe.extra["model_matches"] is False
+    assert "alias" in probe.detail
+
+
+@pytest.mark.asyncio
+async def test_probe_llm_auto_selection_has_no_false_mismatch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.services.health_service import _probe_llm
+
+    class FakeClient:
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *_args):
+            return None
+        async def get(self, url: str, **_kwargs):
+            return Response(
+                200,
+                request=Request("GET", url),
+                json={"data": [{"id": "api-model"}]},
+            )
+
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **_kwargs: FakeClient())
+    monkeypatch.setattr("app.services.health_service.settings.llm_model", "")
+    probe = await _probe_llm()
+    assert probe.status == "ok"
+    assert probe.extra["model_matches"] is None

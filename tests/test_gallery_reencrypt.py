@@ -8,7 +8,6 @@ import pytest
 
 from app.db.models import GalleryKind
 from app.db.repositories import MediaAssetRepository
-from app.db.session import async_session_factory
 from app.services.gallery_owner import ensure_user_media_token, require_gallery_owner_user
 from app.services.gallery_reencrypt_service import reencrypt_plaintext_batch
 from app.services.media_service import MediaService
@@ -19,8 +18,8 @@ MINIMAL_PNG = base64.b64decode(
 
 
 @pytest.mark.asyncio
-async def test_reencrypt_plaintext_generation_asset() -> None:
-    async with async_session_factory() as session:
+async def test_reencrypt_plaintext_generation_asset(isolated_session_factory) -> None:
+    async with isolated_session_factory() as session:
         user = await require_gallery_owner_user(session, None)
         await ensure_user_media_token(user)
         media = MediaService(session)

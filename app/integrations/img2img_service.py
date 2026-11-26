@@ -74,33 +74,84 @@ class Img2ImgRequest:
     clip_skip: int | None = None
 
 
+def fit_short_side(
+    width: int,
+    height: int,
+    *,
+    short_side: int | None = None,
+    max_side: int | None = None,
+) -> tuple[int, int]:
+    """
+    Привести короткую сторону к target, сохранив пропорции; длинную — не больше max_side.
+
+    target по умолчанию settings.sd_img2img_short_side (1024). Если из-за cap длинной
+    стороны короткая становится меньше target — так и оставляем (крайние 2:1+).
+    """
+    target = short_side if short_side is not None else settings.sd_img2img_short_side
+    limit = max_side if max_side is not None else DIM_MAX
+    target = _align_up(max(DIM_MIN, min(DIM_MAX, int(target))))
+    limit = max(DIM_MIN, min(DIM_MAX, int(limit)))
+
+    w = max(1, int(width))
+    h = max(1, int(height))
+    short = min(w, h)
+    scale = target / short
+    new_w = _align_up(w * scale)
+    new_h = _align_up(h * scale)
+
+    # Короткая сторона — ровно target (если не помешает cap длинной).
+    if w <= h:
+        new_w = target
+    else:
+        new_h = target
+
+    long_side = max(new_w, new_h)
+    if long_side > limit:
+        cap = limit / long_side
+        new_w = _align_up(new_w * cap)
+        new_h = _align_up(new_h * cap)
+
+    new_w = _align_up(max(DIM_MIN, min(DIM_MAX, new_w)))
+    new_h = _align_up(max(DIM_MIN, min(DIM_MAX, new_h)))
+    return new_w, new_h
+
+
 def prepare_init_image(
     raw_bytes: bytes,
     *,
     source_name: str = "",
     max_side: int | None = None,
+    short_side: int | None = None,
 ) -> PreparedInitImage:
     """
-    Нормализовать исходник: RGB/RGBA → PNG, при необходимости уменьшить длинную сторону.
+    Нормализовать исходник: RGB/RGBA → PNG, короткая сторона = target (1024).
 
-    SD WebUI стабильнее работает с умеренным размером init; огромные PNG из чата режем.
+    Длинная сторона ограничена max_side (2048). Маленькие изображения апскейлятся,
+    большие — уменьшаются; крайние 2:1+ могут получить короткую сторону < target.
     """
     limit = max_side if max_side is not None else DIM_MAX
     with Image.open(io.BytesIO(raw_bytes)) as img:
         img = _ensure_rgb(img)
         w, h = img.size
-        if max(w, h) > limit:
-            resized = img.copy()
-            resized.thumbnail((limit, limit), Image.Resampling.LANCZOS)
-            img = resized
-            w, h = img.size
+        new_w, new_h = fit_short_side(
+            w,
+            h,
+            short_side=short_side,
+            max_side=limit,
+        )
+        if (new_w, new_h) != (w, h):
+            img = img.resize((new_w, new_h), Image.Resampling.LANCZOS)
             logger.info(
-                "img2img init уменьшен до %dx%d (max_side=%d), источник=%s",
+                "img2img init нормализован %dx%d → %dx%d (short=%d, max_side=%d), источник=%s",
                 w,
                 h,
+                new_w,
+                new_h,
+                new_w if new_w <= new_h else new_h,
                 limit,
                 source_name or "?",
             )
+            w, h = new_w, new_h
         buf = io.BytesIO()
         img.save(buf, format="PNG")
         png_bytes = buf.getvalue()
@@ -139,7 +190,8 @@ def resolve_output_dimensions(
     Вычислить width/height для payload.
 
     0 (или отрицательное) по оси — взять размер исходника после prepare_init_image.
-  Иначе — clamp 512–2048, кратно 8.
+    Иначе — clamp 512–2048, кратно 8. Затем короткая сторона нормализуется к
+    settings.sd_img2img_short_side (1024), длинная ограничена DIM_MAX (2048).
     """
     if width <= 0:
         out_w = _dim_from_source(source_width)
@@ -151,7 +203,7 @@ def resolve_output_dimensions(
     else:
         out_h = _clamp_dim(height)
 
-    return out_w, out_h
+    return fit_short_side(out_w, out_h, max_side=DIM_MAX)
 
 
 def validate_img2img_request(req: Img2ImgRequest) -> None:
@@ -286,6 +338,10 @@ def sd_error_message(exc: requests.RequestException) -> str:
     if text and len(text) < 500:
         return f"{resp.status_code}: {text}"
     return f"{resp.status_code} {resp.reason}"
+
+
+def _align_up(value: float) -> int:
+    return max(DIM_ALIGN, int(round(value / DIM_ALIGN)) * DIM_ALIGN)
 
 
 def _clamp_dim(value: int) -> int:

@@ -12,8 +12,8 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
-from sqlalchemy import delete, func, insert, inspect, select, text
 from sqlalchemy import Enum as SAEnum
+from sqlalchemy import delete, func, insert, inspect, select, text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -237,11 +237,7 @@ async def _copy_table_clean(
             break
         rows = [_row_dict(obj) for obj in batch]
         if valid_conversation_ids is not None and model is Message:
-            rows = [
-                row
-                for row in rows
-                if row.get("conversation_id") in valid_conversation_ids
-            ]
+            rows = [row for row in rows if row.get("conversation_id") in valid_conversation_ids]
         else:
             rows = [
                 _sanitize_fk_row(
@@ -339,7 +335,9 @@ async def run_etl(options: EtlOptions) -> EtlCounts:
                     fk_conv = valid_conv_ids
                     fk_msg = valid_msg_ids
                     fk_media = valid_media_ids
-                media_batch = min(options.batch_size, 5) if model is MediaAsset else options.batch_size
+                media_batch = (
+                    min(options.batch_size, 5) if model is MediaAsset else options.batch_size
+                )
                 n = await _copy_table_clean(
                     src_sess,
                     tgt_sess,

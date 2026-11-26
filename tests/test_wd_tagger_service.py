@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -22,7 +22,9 @@ async def test_tag_bytes_returns_empty_when_disabled(tagger: WdTaggerService) ->
     assert result == ""
 
 
-def test_request_sync_parses_tag_response(tagger: WdTaggerService, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_request_sync_parses_tag_response(
+    tagger: WdTaggerService, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(settings, "wd_tagger_enabled", True)
 
     proc = MagicMock()

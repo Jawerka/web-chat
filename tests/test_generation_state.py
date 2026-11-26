@@ -8,13 +8,13 @@ from unittest.mock import patch
 import pytest
 
 from app.api.ws_manager import manager
+from app.db import session as db_session
 from app.db.models import MessageRole
 from app.db.repositories import ConversationRepository, MessageRepository, PresetRepository
-from app.db import session as db_session
 from app.db.session import dispose_database, init_db
-from tests.safety import assert_not_using_production_database, safe_configure_database
 from app.services.generation_state import get_generation_state
 from app.services.streaming_draft import AssistantStreamDraft
+from tests.safety import assert_not_using_production_database, safe_configure_database
 
 
 @pytest.mark.asyncio
@@ -85,7 +85,6 @@ async def test_stream_draft_enter_tool_round_keeps_message(
         assert preset is not None
         conv_repo = ConversationRepository(session)
         conversation = await conv_repo.create(title=repo_conv_title, preset_id=preset.id)
-        msg_repo = MessageRepository(session)
 
         conv_id = conversation.id
         await session.commit()
@@ -246,3 +245,27 @@ async def test_settle_clears_last_streaming_when_not_preserved(
         assert refreshed is not None
         assert refreshed.content_json.get("streaming") is False
         assert await msg_repo.get_streaming_assistant_message(conv_id) is None
+
+
+
+
+@pytest.mark.asyncio
+async def test_ws_ack_registers_active_turn_identity(monkeypatch) -> None:
+    from unittest.mock import AsyncMock
+
+    from app.api import websocket as ws_module
+
+    conversation_id = uuid.uuid4()
+    user_message_id = uuid.uuid4()
+    send_json = AsyncMock()
+    broadcast = AsyncMock()
+    monkeypatch.setattr(manager, "send_json", send_json)
+    monkeypatch.setattr(ws_module, "broadcast_generation_update", broadcast)
+    emit = ws_module._make_turn_emit(conversation_id)
+    try:
+        await emit("ack", {"user_message_id": str(user_message_id)})
+        assert manager.get_active_turn_user_message(conversation_id) == user_message_id
+        send_json.assert_awaited_once()
+        broadcast.assert_awaited_once_with(conversation_id)
+    finally:
+        manager.clear_active_task(conversation_id)

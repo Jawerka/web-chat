@@ -35,9 +35,9 @@ def _normalize_db_url(url: str) -> str:
 
 
 def production_database_url() -> str:
-    from app.config import settings
+    from tests.bootstrap import PRODUCTION_DATABASE_URL
 
-    return settings.database_url
+    return PRODUCTION_DATABASE_URL
 
 
 def production_database_path() -> Path:
@@ -60,7 +60,9 @@ def is_safe_test_database_url(url: str) -> bool:
     """Можно ли чистить эту SQLite после pytest (только не-production tmp)."""
     if "sqlite" not in url.lower():
         return False
-    return not is_production_database_url(url)
+    from tests.bootstrap import is_temporary_sqlite_url
+
+    return is_temporary_sqlite_url(url) and not is_production_database_url(url)
 
 
 def assert_not_using_production_database() -> None:
@@ -82,10 +84,9 @@ def assert_not_using_production_database() -> None:
 def safe_configure_database(database_url: str) -> None:
     """configure_database только для временной SQLite + запись в cleanup."""
     if not is_safe_test_database_url(database_url):
-        msg = f"Отказ: небезопасный URL тестовой БД: {database_url}"
+        msg = "Отказ: небезопасный URL тестовой БД"
         raise RuntimeError(msg)
     from app.db.session import configure_database
-
     from tests.cleanup import record_test_database_url
 
     configure_database(database_url)

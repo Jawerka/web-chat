@@ -2,26 +2,23 @@
 
 from __future__ import annotations
 
-import uuid
-
 import pytest
 from sqlalchemy import select
 
 from app.db.etl_sqlite_to_postgres import (
     EtlError,
     EtlOptions,
-    count_all_tables,
     run_etl,
     validate_etl_urls,
 )
-from app.db.models import Conversation, Message, MessageRole, Preset
-from app.db.session import configure_database, dispose_database, init_db
+from app.db.models import Message, MessageRole
 from app.db.repositories import (
     ConversationRepository,
     MessageRepository,
     PresetRepository,
 )
-from tests.safety import assert_not_using_production_database, safe_configure_database
+from app.db.session import configure_database, dispose_database, init_db
+from tests.safety import safe_configure_database
 
 
 def test_validate_etl_urls() -> None:

@@ -10,7 +10,6 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from app.config import settings
 from app.security.access import check_api_key, client_ip_from_request
 from app.security.rate_limit import RateLimitExceeded, check_rate_limit
 

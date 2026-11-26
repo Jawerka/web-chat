@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import logging
-
 import pytest
 from httpx import AsyncClient
 
 from app.diag_logging import redact_url, summarize_llm_messages
-from app.logging_buffer import clear_log_buffer, ensure_log_buffer_attached, get_log_lines
+from app.logging_buffer import ensure_log_buffer_attached
 
 
 def test_redact_url_asset() -> None:
@@ -20,7 +18,13 @@ def test_redact_url_asset() -> None:
 def test_summarize_llm_messages_multimodal() -> None:
     summary = summarize_llm_messages(
         [
-            {"role": "user", "content": [{"type": "text", "text": "hi"}, {"type": "image_url", "image_url": {"url": "/media/x"}}]},
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": "hi"},
+                    {"type": "image_url", "image_url": {"url": "/media/x"}},
+                ],
+            },
         ],
     )
     assert summary["image_parts"] == 1
@@ -40,7 +44,9 @@ def test_ensure_log_buffer_attached(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.asyncio
-async def test_health_logs_trusted_loopback(client: AsyncClient, monkeypatch) -> None:
+async def test_health_logs_trusted_loopback_requires_session(
+    client: AsyncClient, monkeypatch
+) -> None:
     from app.config import settings
     from app.security.trusted_internal import refresh_trusted_internal_from_settings
 
@@ -48,5 +54,5 @@ async def test_health_logs_trusted_loopback(client: AsyncClient, monkeypatch) ->
     monkeypatch.setattr(settings, "trusted_internal_allow_loopback", True)
     refresh_trusted_internal_from_settings()
     response = await client.get("/api/health/logs?limit=50")
-    assert response.status_code == 200
-    assert "lines" in response.json()
+    assert response.status_code == 401
+    assert "lines" not in response.json()

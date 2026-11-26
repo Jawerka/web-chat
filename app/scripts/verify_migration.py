@@ -11,7 +11,7 @@ import uuid
 from dataclasses import dataclass, field
 
 from sqlalchemy import func, select, text
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.db.etl_sqlite_to_postgres import ETL_TABLES, create_etl_engine
 from app.db.models import Attachment, Conversation, MediaAsset, Message, Preset, PromptMacro
@@ -66,7 +66,7 @@ async def _sqlite_migratable_counts(sqlite_url: str) -> dict[str, int]:
                 )
             ).scalars().all(),
         )
-        media_ids = set((await s.execute(select(MediaAsset.id))).scalars().all())
+        set((await s.execute(select(MediaAsset.id))).scalars().all())
 
         out["presets"] = await _count(s, Preset)
         out["prompt_macros"] = await _count(s, PromptMacro)

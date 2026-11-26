@@ -62,9 +62,33 @@ def _extract_pdf(path: Path) -> str:
 
 def _extract_docx(path: Path) -> str:
     from docx import Document
+    from docx.table import Table
+    from docx.text.paragraph import Paragraph
 
     doc = Document(str(path))
-    return "\n".join(p.text for p in doc.paragraphs if p.text.strip()).strip()
+    parts: list[str] = []
+    table_number = 0
+    for child in doc.element.body.iterchildren():
+        if child.tag.endswith("}p"):
+            paragraph = Paragraph(child, doc).text.strip()
+            if paragraph:
+                parts.append(paragraph)
+        elif child.tag.endswith("}tbl"):
+            table_number += 1
+            table = Table(child, doc)
+            for row_number, row in enumerate(table.rows, start=1):
+                cells = [
+                    " ".join(cell.text.split())
+                    for cell in row.cells
+                ]
+                if any(cells):
+                    labelled = " | ".join(
+                        f"{index}={value}" for index, value in enumerate(cells, start=1)
+                    )
+                    parts.append(
+                        f"Таблица {table_number}, строка {row_number}: {labelled}"
+                    )
+    return "\n".join(parts).strip()
 
 
 def _extract_image_ocr(path: Path) -> str:

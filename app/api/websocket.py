@@ -15,26 +15,26 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect, WebSocketExceptio
 from app.api.ws_events import broadcast_generation_update
 from app.api.ws_manager import manager
 from app.db import session as db_session
-from app.log_context import log_ws_session
-from app.security.access import check_api_key, check_ws_origin, client_ip_from_request
-from app.security.rate_limit import RateLimitExceeded, check_rate_limit
-from app.services.conversation_access import get_accessible_conversation
-from app.services.generation_state import get_generation_state
-from app.services.request_user import resolve_request_user_from_websocket
-from app.services.turn_recovery import settle_interrupted_turn
 from app.db.models import MessageRole
 from app.db.repositories import MessageRepository
+from app.diag_logging import log_event
+from app.errors import AppError, ErrorCode, app_error_from_code
 from app.integrations.llm_client import LLMClient, LLMError
 from app.integrations.runtime_config import IntegrationOverrides, parse_integration_overrides
+from app.log_context import log_ws_session
 from app.public_url import bind_request_public_base_url, reset_request_public_base_url
-from app.errors import AppError, ErrorCode, app_error_from_code
+from app.security.access import check_api_key, check_ws_origin, client_ip_from_request
+from app.security.rate_limit import RateLimitExceeded, check_rate_limit
 from app.services.agent_orchestrator import (
     AgentOrchestrator,
     ToolLoopExceeded,
     TurnCancelled,
 )
-from app.diag_logging import log_event
+from app.services.conversation_access import get_accessible_conversation
+from app.services.generation_state import get_generation_state
 from app.services.message_builder import is_img2img_gen_preset_instruction_block
+from app.services.request_user import require_websocket_user
+from app.services.turn_recovery import settle_interrupted_turn
 
 logger = logging.getLogger(__name__)
 
@@ -46,8 +46,6 @@ _GEN_PUSH = frozenset({
     "tool_start",
     "tool_done",
     "ack",
-    "subagent_start",
-    "subagent_done",
 })
 
 
@@ -55,9 +53,22 @@ def _make_turn_emit(conversation_id: uuid.UUID):
     """Emit для хода: WS-события + generation_update на ключевых типах."""
 
     async def emit(event_type: str, payload: dict[str, Any]) -> None:
+        if event_type == "ack" and payload.get("user_message_id"):
+            try:
+                manager.set_active_turn_user_message(
+                    conversation_id, uuid.UUID(str(payload["user_message_id"]))
+                )
+            except ValueError:
+                logger.warning("Invalid user_message_id in turn ack")
         await manager.send_json(conversation_id, {"type": event_type, **payload})
         if event_type in _GEN_PUSH:
-            await broadcast_generation_update(conversation_id)
+            try:
+                await broadcast_generation_update(conversation_id)
+            except Exception:
+                logger.exception(
+                    "broadcast_generation_update failed after %s",
+                    event_type,
+                )
 
     return emit
 
@@ -240,6 +251,8 @@ async def _run_turn_task(
     cancel_event: asyncio.Event,
     *,
     display_text: str | None = None,
+    client_message_id: uuid.UUID | None = None,
+    draft_id: str | None = None,
     integration: IntegrationOverrides | None = None,
 ) -> None:
     """Фоновая задача хода агента."""
@@ -269,6 +282,8 @@ async def _run_turn_task(
             emit,
             cancel_event,
             display_text=display_text,
+            client_message_id=client_message_id,
+            draft_id=draft_id,
             llm_model=integration.llm_model if integration else None,
             macro_context=macro_ctx,
             document_rag=doc_rag,
@@ -281,6 +296,8 @@ async def _run_turn_task(
         turn_fn,
         log_label="turn",
     )
+
+
 
 
 async def _run_regenerate_task(
@@ -360,6 +377,8 @@ def _schedule_turn_task(
     attachment_ids: list[uuid.UUID],
     integration: IntegrationOverrides | None = None,
     display_text: str | None = None,
+    client_message_id: uuid.UUID | None = None,
+    draft_id: str | None = None,
 ):
     """Фабрика корутины хода (без замыкания на переменные цикла WS)."""
 
@@ -370,6 +389,8 @@ def _schedule_turn_task(
             attachment_ids,
             cancel_event,
             display_text=display_text,
+            client_message_id=client_message_id,
+            draft_id=draft_id,
             integration=integration,
         )
 
@@ -423,10 +444,10 @@ async def websocket_system_events(websocket: WebSocket) -> None:
     check_ws_origin(websocket)
     subscriber_user_id = None
     from app.db import session as db_session
-    from app.services.request_user import resolve_request_user_from_websocket
+    from app.services.request_user import require_websocket_user
 
     async with db_session.async_session_factory() as session:
-        request_user = await resolve_request_user_from_websocket(websocket, session)
+        request_user = await require_websocket_user(websocket, session)
         if request_user is not None:
             subscriber_user_id = request_user.id
     await manager.connect_system(
@@ -532,6 +553,30 @@ async def _handle_ws_message(
             )
             return True
 
+        raw_client_id = data.get("client_message_id")
+        try:
+            client_message_id = uuid.UUID(str(raw_client_id)) if raw_client_id else None
+        except ValueError:
+            await websocket.send_json(
+                _ws_error_payload(
+                    ErrorCode.VALIDATION,
+                    "Некорректный client_message_id",
+                ),
+            )
+            return True
+        draft_id = str(data.get("draft_id") or "")[:64] or None
+        if client_message_id is not None:
+            async with db_session.async_session_factory() as session:
+                prior = await MessageRepository(session).get_by_client_message_id(
+                    conversation_id, client_message_id,
+                )
+            if prior is not None:
+                await _make_turn_emit(conversation_id)("ack", {
+                    "user_message_id": str(prior.id),
+                    "client_message_id": str(client_message_id),
+                    "duplicate": True,
+                })
+                return True
         integration = parse_integration_overrides(data)
         hint_head = llm_text.split("\n\n", 1)[0].strip() if llm_text else ""
         has_gen_preset = bool(
@@ -562,6 +607,8 @@ async def _handle_ws_message(
                 list(attachment_ids),
                 integration,
                 display_text=display_text,
+                client_message_id=client_message_id,
+                draft_id=draft_id,
             ),
             turn_kind="user_message",
         )
@@ -667,7 +714,7 @@ async def _websocket_chat_loop_inner(
     logger.debug("WS session start: %s conv=%s", ws_session_id, conversation_id)
     async with db_session.async_session_factory() as session:
         try:
-            user = await resolve_request_user_from_websocket(websocket, session)
+            user = await require_websocket_user(websocket, session)
         except ValueError as exc:
             raise WebSocketException(
                 code=status.WS_1008_POLICY_VIOLATION,

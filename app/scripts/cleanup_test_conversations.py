@@ -16,16 +16,15 @@ import logging
 import sys
 
 import httpx
-
-from app.constants import DEFAULT_CONVERSATION_TITLE
-from app.logging_setup import setup_logging
 from tests.cleanup import (
     cleanup_live_test_conversations,
     live_cleanup_explicitly_enabled,
     resolve_live_cleanup_base_url,
     should_cleanup_orphan_titles_on_live,
 )
-from tests.conventions import is_likely_test_orphan_title, is_test_conversation_title
+from tests.conventions import is_likely_test_orphan_title
+
+from app.logging_setup import setup_logging
 
 setup_logging()
 logger = logging.getLogger(__name__)

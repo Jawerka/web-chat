@@ -15,16 +15,8 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
-from app.db.models import Message
-from app.db.models import GalleryKind
+from app.db.models import GalleryKind, Message
 from app.db.repositories import GalleryAssetMeta, MediaFavoriteRepository, MessageRepository
-from app.services.gallery_owner import resolve_gallery_owner_id
-from app.services.request_user import RequestUser
-from app.services.media_reference_index import collect_referenced_asset_ids
-from app.services.media_registry import MediaRegistry
-from app.integrations.media_utils import asset_media_url, generated_media_url
-from app.services.message_builder import strip_markdown_images
-
 from app.integrations.media_utils import (
     GENERATED_ROOT,
     GENERATED_THUMB_ROOT,
@@ -34,6 +26,11 @@ from app.integrations.media_utils import (
     is_image_mime,
     safe_generated_filename,
 )
+from app.services.gallery_owner import resolve_gallery_owner_id
+from app.services.media_reference_index import collect_referenced_asset_ids
+from app.services.media_registry import MediaRegistry
+from app.services.message_builder import strip_markdown_images
+from app.services.request_user import RequestUser
 
 logger = logging.getLogger(__name__)
 
@@ -218,7 +215,11 @@ def _strip_urls_from_message(
 ) -> bool:
     """Убрать ссылки на удалённое изображение из content_json и текста."""
     changed = False
-    cj: dict[str, Any] = dict(message.content_json) if isinstance(message.content_json, dict) else {}
+    cj: dict[str, Any] = (
+        dict(message.content_json)
+        if isinstance(message.content_json, dict)
+        else {}
+    )
 
     def _matches(value: str) -> bool:
         if not value:
@@ -366,9 +367,21 @@ async def cleanup_orphan_media_assets(
         return ts < cutoff_dt
 
     registry = MediaRegistry(session)
-    all_metas = await registry.list_gallery_metadata(limit=GALLERY_MAX_LIMIT * 2)
+    metas: list[GalleryAssetMeta] = []
+    cursor: uuid.UUID | None = None
+    page_size = 250
+    while True:
+        page = await registry.list_gallery_metadata_page(
+            after_id=cursor,
+            limit=page_size,
+        )
+        if not page:
+            break
+        metas.extend(m for m in page if _eligible_for_orphan_media_cleanup(m))
+        cursor = page[-1].id
+        if len(page) < page_size:
+            break
     # upload-галерея: без срока хранения, только ручное DELETE через API.
-    metas = [m for m in all_metas if _eligible_for_orphan_media_cleanup(m)]
     referenced = await collect_referenced_asset_ids(session)
 
     group_sizes: dict[tuple[str, int], int] = {}
@@ -379,6 +392,7 @@ async def cleanup_orphan_media_assets(
         key = (name_key, meta.size_bytes)
         group_sizes[key] = group_sizes.get(key, 0) + 1
 
+    meta_by_id = {meta.id: meta for meta in metas}
     newest_by_key: dict[tuple[str, int], uuid.UUID] = {}
     for meta in metas:
         name_key = (meta.original_name or "").strip().lower()
@@ -391,7 +405,7 @@ async def cleanup_orphan_media_assets(
         if prev_id is None:
             newest_by_key[key] = meta.id
             continue
-        prev = next(m for m in metas if m.id == prev_id)
+        prev = meta_by_id[prev_id]
         if meta.created_at > prev.created_at:
             newest_by_key[key] = meta.id
 
@@ -450,14 +464,17 @@ async def cleanup_orphan_media_assets(
 
     deleted = 0
     messages_purged = 0
-    for asset_id in to_delete:
-        if purge_messages:
-            messages_purged += await purge_asset_from_messages(session, asset_id)
-        try:
-            await delete_gallery_asset(session, asset_id)
-            deleted += 1
-        except FileNotFoundError:
-            continue
+    delete_batch_size = 100
+    for start in range(0, len(to_delete), delete_batch_size):
+        for asset_id in to_delete[start : start + delete_batch_size]:
+            if purge_messages:
+                messages_purged += await purge_asset_from_messages(session, asset_id)
+            try:
+                await delete_gallery_asset(session, asset_id)
+                deleted += 1
+            except FileNotFoundError:
+                continue
+        await session.flush()
 
     if deleted:
         logger.info(

@@ -22,10 +22,6 @@ from app.integrations.media_utils import (
     rewrite_image_url_for_llm,
 )
 from app.public_url import strip_public_base
-from app.services.agent.subagent.snapshot import (
-    CONTENT_KEY_ACTIVE_SUBAGENTS,
-    CONTENT_KEY_SUBAGENTS,
-)
 from app.services.attachment_service import AttachmentService
 from app.services.media_service import MediaService
 from app.services.prompt_macro_service import expand_macro_text, expand_parts_for_llm
@@ -551,7 +547,7 @@ def _image_urls_from_content_json(content_json: dict[str, Any]) -> list[str]:
     return urls
 
 
-_LLM_UI_CACHE_KEYS = frozenset({CONTENT_KEY_SUBAGENTS, CONTENT_KEY_ACTIVE_SUBAGENTS})
+_LLM_UI_CACHE_KEYS = frozenset({"subagents", "active_subagents"})
 
 
 def _content_json_for_llm(content_json: dict[str, Any] | None) -> dict[str, Any]:

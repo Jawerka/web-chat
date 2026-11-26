@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import uuid
 
-import pytest
-
 from app.security.media_encryption import decrypt_blob, encrypt_blob, generate_media_token
 
 

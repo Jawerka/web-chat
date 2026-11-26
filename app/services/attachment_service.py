@@ -108,6 +108,7 @@ class AttachmentService:
         file: UploadFile,
         *,
         conversation_id: uuid.UUID | None = None,
+        draft_id: str | None = None,
     ) -> Attachment:
         """
         Сохранить файл на диск и создать запись Attachment.
@@ -178,6 +179,7 @@ class AttachmentService:
             storage_path=storage_path,
             conversation_id=conversation_id,
             media_asset_id=media_asset_id,
+                draft_id=draft_id,
         )
 
     async def register_image_bytes(

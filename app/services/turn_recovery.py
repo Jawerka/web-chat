@@ -12,9 +12,9 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services.turn_realtime import turn_realtime
 from app.db.models import MessageRole
 from app.db.repositories import ConversationRepository, MessageRepository
+from app.services.turn_realtime import turn_realtime
 from app.services.turn_status import patch_interrupted
 
 logger = logging.getLogger(__name__)

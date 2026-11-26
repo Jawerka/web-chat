@@ -4,11 +4,12 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
 from fastapi.responses import JSONResponse
 
 from app.logging_buffer import ensure_log_buffer_attached
 from app.services.health_service import build_health_report, collect_aggregate_logs
+from app.services.request_user import RequestUser, get_request_user
 
 router = APIRouter(tags=["health"])
 
@@ -27,6 +28,7 @@ async def health() -> JSONResponse:
 
 @router.get("/health/logs")
 async def health_logs(
+    user: RequestUser | None = Depends(get_request_user),
     limit: int = Query(4000, ge=50, le=10000),
     since_hours: float | None = Query(
         None,

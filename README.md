@@ -300,7 +300,7 @@ sudo systemctl status web-chat
 ### txt2img (`generate_image`)
 
 - Пресет **`image_gen`**.
-- Параметры: prompt, negative_prompt, width/height, steps, cfg, sampler, **count** → `n_iter` при `batch_size=1` (лимит `SD_TXT2IMG_MAX_N_ITER`, по умолчанию 50).
+- Параметры: prompt, negative_prompt, width/height, steps, cfg, sampler, **count** → `n_iter` при `batch_size=1` (до 10 изображений за ход; также ограничено `SD_TXT2IMG_MAX_N_ITER`).
 - Во время SD-генерации в пузыре ассистента показывается **live preview** из `SD_PREVIEW_*` (кадры `/sdapi/v1/progress` → `current_image`).
 - Результат попадает в чат автоматически (WS `image` + `content_json.images`), затем в **галерею генераций** (`gallery_kind=generation`).
 
@@ -537,10 +537,12 @@ REST: `/api/prompt-macros`, `GET /api/prompt-macros/search?q=`, `POST /api/promp
 | `MAX_UPLOAD_MB` | 25 | Размер файла |
 | `MAX_FILES_PER_MESSAGE` | 10 | Вложений на сообщение |
 | `MAX_TOOL_ROUNDS` | 10 | Раундов LLM↔tools за один запрос |
+| `MAX_GENERATED_IMAGES_PER_TURN` | 10 | Максимум txt2img изображений за ход (через `count` и отдельные вызовы) |
+| `MAX_SAME_TOOL_PER_TURN` | 3 | Лимит повторов `img2img`, `upscale_images` и `web_search`; txt2img ограничен бюджетом изображений |
 | `MAX_HISTORY_MESSAGES` | 60 | Сообщений в контексте |
 | `MAX_EXTRACT_CHARS` | 50000 | Обрезка extract_text |
 | `LLM_VISION_MAX_BYTES` | 6 MiB | Сжатие для `/llm` URL |
-| `SD_TXT2IMG_MAX_N_ITER` | 50 | Макс. `count` / `n_iter` за один `generate_image` (`batch_size=1`) |
+| `SD_TXT2IMG_MAX_N_ITER` | 50 | Технический потолок `count` / `n_iter` за вызов; также действует лимит изображений за ход |
 | `SD_PREVIEW_ENABLED` | true | Live preview в пузыре чата во время SD |
 | `SD_PREVIEW_MIN_INTERVAL_SEC` | 0.6 | Мин. интервал кадров preview (WS `progress`) |
 | `SD_PREVIEW_MAX_B64_CHARS` | 600000 | Пропуск слишком больших `current_image` из SD |
@@ -650,6 +652,7 @@ tests/
 
 | Файл | Содержание |
 |------|------------|
+| [docs/AUDIT-2026-10-15.md](docs/AUDIT-2026-10-15.md) | Аудит кода и субагентов: находки, проверки и порядок улучшений (2026-10-15) |
 | [docs/HANDBOOK.md](docs/HANDBOOK.md) | Архитектура, этапы 1–11, журнал, §21–22 |
 | [docs/SECURITY.md](docs/SECURITY.md) | Auth, rate limit, proxy |
 | [deploy/AUTH.md](deploy/AUTH.md) | Login, сессии, multi-user |

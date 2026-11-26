@@ -1,0 +1,4 @@
+# Support existing Windows CRLF files while checking real whitespace defects.
+* whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+# Two trailing spaces are an intentional Markdown line break.
+*.md whitespace=-blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol

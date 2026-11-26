@@ -271,9 +271,10 @@
     try {
       const base = normalizeServiceUrl(app, app.$.llmBaseUrlInput?.value);
       const qs = base ? `?llm_base_url=${encodeURIComponent(base)}` : '';
-      const info = await app.api(`/api/config/llm-model${qs}`);
+      const info = await app.api(`/api/config/llm-models${qs}`);
       app._serverLlmModel = info.resolved || '';
       app._serverLlmSource = info.source || 'auto';
+      app._serverLlmModelMatches = info.model_matches ?? null;
       syncModelInputState(app);
     } catch {
       if (app.$.llmModelInput) {
@@ -405,6 +406,14 @@
       const saved = localStorage.getItem('webchat_llm_model_override') || '';
       app.$.llmModelInput.value = saved;
       app.$.llmModelInput.title = 'Переопределение для запросов из браузера';
+    }
+    const warning = app.$.llmModelWarning;
+    if (warning) {
+      const mismatch = useServer && app._serverLlmModelMatches === false;
+      warning.textContent = mismatch
+        ? `Модель «${app._serverLlmModel}» не указана в списке API. Это не подтверждает, что alias не работает; сервер продолжит отправлять выбранное имя.`
+        : '';
+      warning.classList.toggle('hidden', !mismatch);
     }
   }
 

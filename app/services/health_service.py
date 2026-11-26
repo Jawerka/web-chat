@@ -10,9 +10,9 @@ import re
 import shutil
 import socket
 import time
+from collections import deque
 from datetime import UTC, datetime
 from pathlib import Path
-from collections import deque
 from typing import Any, Literal
 
 import httpx
@@ -21,8 +21,8 @@ from sqlalchemy import text
 
 from app.api.ws_manager import manager
 from app.config import settings
-from app.integrations.media_utils import GENERATED_ROOT
 from app.db import session as db_session
+from app.integrations.media_utils import GENERATED_ROOT
 from app.logging_buffer import get_log_lines
 from app.services.job_queue import heavy_job_queue
 
@@ -75,6 +75,7 @@ class HealthReport(BaseModel):
     active_generations: int
     ws_connections: int = 0
     job_queue_pending: int = 0
+    job_queue: dict[str, Any] = Field(default_factory=dict)
     disk_free_mb: float = 0
     generated_count: int = 0
 
@@ -148,15 +149,18 @@ async def _probe_llm() -> ServiceProbe:
             models = data.get("models")
         model_ids: list[str] = []
         if isinstance(models, list):
-            for m in models[:5]:
+            for m in models:
                 if isinstance(m, dict):
                     model_ids.append(str(m.get("id") or m.get("name") or ""))
                 else:
                     model_ids.append(str(m))
         primary = model_ids[0] if model_ids else ""
+        model_matches = configured in model_ids if configured and model_ids else None
         detail = configured or primary or "API доступен"
-        if configured and primary and primary != configured:
-            detail = f"{configured} (в API: {primary})"
+        if model_matches is False:
+            detail = (
+                f"{configured} не указан в списке API; alias может поддерживаться отдельно"
+            )
         return ServiceProbe(
             id="llm",
             name="LLM (чат)",
@@ -166,8 +170,9 @@ async def _probe_llm() -> ServiceProbe:
             url=settings.llm_base_url,
             load_percent=_latency_load(latency),
             extra={
-                "models": model_ids,
+                "models": model_ids[:5],
                 "configured_model": configured,
+                "model_matches": model_matches,
             },
         )
     except httpx.HTTPError as exc:
@@ -477,18 +482,30 @@ def disk_free_mb() -> float:
     return float(_data_disk_extra()["data_free_mb"])
 
 
+def _queue_unhealthy(info: dict[str, Any]) -> bool:
+    """Отличить готовую очередь от остановки, потерянного worker и оставшейся работы."""
+    return (
+        info["state"] in ("draining", "stopped")
+        or (info["state"] == "running" and info["live_workers"] < info["configured_workers"])
+        or info["detached_threads"] > 0
+    )
+
+
 def _probe_app() -> ServiceProbe:
     busy = manager.active_turn_count()
     ws_count = manager.websocket_count()
     disk = _data_disk_extra()
+    queue = heavy_job_queue.health_snapshot()
     detail = (
         f"Порт {settings.web_port}, генераций: {busy}, WS: {ws_count}, "
         f"свободно {disk['data_free_gb']} GB"
     )
+    detail += (f" · Очередь: обработчиков {queue['live_workers']}/{queue['configured_workers']}, "
+               f"занято {queue['busy_workers']}, ожидают {queue['pending']}")
     return ServiceProbe(
         id="app",
         name="web-chat",
-        status="ok",
+        status="degraded" if _queue_unhealthy(queue) else "ok",
         latency_ms=0,
         detail=detail,
         url=settings.public_base_url,
@@ -497,6 +514,7 @@ def _probe_app() -> ServiceProbe:
             "web_port": settings.web_port,
             "active_turns": busy,
             "ws_connections": ws_count,
+            "job_queue": queue,
             **disk,
         },
     )
@@ -521,6 +539,8 @@ async def record_health_history_tick() -> None:
     sd_probe = await _probe_sd()
     db_probe = await _probe_database()
     overall = _overall_from_probes(llm_probe, sd_probe, db_probe)
+    if _queue_unhealthy(heavy_job_queue.health_snapshot()):
+        overall = "degraded"
     _HISTORY.append(
         HealthHistoryPoint(
             ts=time.time(),
@@ -539,7 +559,7 @@ async def health_history_background(stop: asyncio.Event) -> None:
         try:
             await asyncio.wait_for(stop.wait(), timeout=HISTORY_INTERVAL_SEC)
             break
-        except asyncio.TimeoutError:
+        except TimeoutError:
             pass
         try:
             await record_health_history_tick()
@@ -552,13 +572,14 @@ async def build_health_report() -> HealthReport:
     from app.public_url import public_base_url_lan, public_base_url_vpn, resolve_public_base_url
 
     services = [
-        _probe_app(),
         await _probe_llm(),
         await _probe_sd(),
         await _probe_database(),
         _probe_mcp(),
         await _probe_wd_tagger(),
     ]
+    services.insert(0, _probe_app())
+    queue = services[0].extra["job_queue"]
     llm_probe = next(s for s in services if s.id == "llm")
     sd_probe = next(s for s in services if s.id == "sd")
     db_probe = next(s for s in services if s.id == "database")
@@ -569,6 +590,8 @@ async def build_health_report() -> HealthReport:
     sd_legacy = "ok" if sd_probe.status == "ok" else "unavailable"
 
     overall = _overall_from_probes(llm_probe, sd_probe, db_probe)
+    if _queue_unhealthy(heavy_job_queue.health_snapshot()):
+        overall = "degraded"
 
     disk = _data_disk_extra()
     return HealthReport(
@@ -586,7 +609,8 @@ async def build_health_report() -> HealthReport:
         history=list(_HISTORY),
         active_generations=len(manager.busy_conversation_ids()),
         ws_connections=manager.websocket_count(),
-        job_queue_pending=heavy_job_queue.pending_count,
+        job_queue_pending=queue["pending"],
+        job_queue=queue,
         disk_free_mb=float(disk["data_free_mb"]),
         generated_count=_generated_disk_count(),
     )

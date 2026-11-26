@@ -21,8 +21,8 @@ _PNG = bytes.fromhex(
 
 
 @pytest.mark.asyncio
-async def test_media_asset_repository_exists_without_full_row() -> None:
-    async with db_session.async_session_factory() as session:
+async def test_media_asset_repository_exists_without_full_row(isolated_session_factory) -> None:
+    async with isolated_session_factory() as session:
         media = MediaService(session)
         asset = await media.create_from_bytes(_PNG, "image/png")
         await session.commit()

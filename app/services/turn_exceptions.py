@@ -8,11 +8,11 @@ class ToolLoopExceeded(Exception):
 
 
 class ToolAntiLoopExceeded(ToolLoopExceeded):
-    """P1.4: дубликат вызова или лимит одного SD-tool в ходе (без UI-ошибки)."""
+    """Дубликат вызова, лимит повторов или исчерпанный бюджет изображений."""
 
     def __init__(self, message: str, *, kind: str) -> None:
         super().__init__(message)
-        self.kind = kind  # "duplicate" | "max_same"
+        self.kind = kind  # "duplicate" | "max_same" | "image_budget"
 
 
 class TurnCancelled(Exception):

@@ -212,7 +212,7 @@ def generate_image(
             time.monotonic() - t0,
             list(data.keys()),
         )
-        return "Ошибка: WebUI не вернул изображений."
+        return f"Готово 0 из {n_iter}, остальные не удалось создать: WebUI не вернул изображений."
     logger.info(
         "SD txt2img OK: %d изображений за %.1fs",
         len(images_b64),
@@ -249,7 +249,11 @@ def generate_image(
         )
 
     lines = [
-        f"Генерация завершена ({len(results)} изображений).",
+        (
+            f"Готово {len(results)} из {n_iter}, остальные не удалось создать."
+            if len(results) < n_iter
+            else f"Генерация завершена ({len(results)} изображений)."
+        ),
         f"Prompt: {prompt}",
         "",
     ]
@@ -482,6 +486,9 @@ def img2img(
 
     init_image_url — URL или имя файла (если bytes не переданы из ToolExecutor).
     width/height = 0 — размер как у исходника (после prepare_init_image).
+    Короткая сторона init и результата нормализуется к settings.sd_img2img_short_side
+    (1024); длинная ограничена DIM_MAX (2048). Для соотношений >2:1 короткая
+    сторона может оказаться меньше 1024.
     denoising_strengths — несколько значений denoise с одним и тем же init (до 12).
     on_variant_saved — синхронный callback после каждого сохранённого варианта (для стрима в чат).
     Семплер/шаги/CFG/Shift/негатив: None или пустая строка — рецепт живого WebUI.
@@ -756,10 +763,27 @@ def get_gallery(limit: int = 20) -> str:
 
 
 def register_sd_tools(mcp: FastMCP) -> None:
-    """Зарегистрировать MCP-инструменты SD на сервере FastMCP."""
+    """Register SD tools through the application's shared executor."""
+    import asyncio
+
+    from app.integrations.mcp_loop import run_on_main_loop
+    from app.integrations.tool_executor import ToolExecutor
+
+    async def _execute(name: str, arguments: dict[str, object]) -> str:
+        async def _run() -> str:
+            cancel_event = asyncio.Event()
+            executor = ToolExecutor(cancel_event=cancel_event)
+            try:
+                result = await executor.run(name, arguments)
+            except asyncio.CancelledError:
+                cancel_event.set()
+                raise
+            return result.content
+
+        return await run_on_main_loop(_run())
 
     @mcp.tool()
-    def generate_image_tool(
+    async def generate_image_tool(
         prompt: str,
         negative_prompt: str | None = None,
         steps: int | None = None,
@@ -775,30 +799,17 @@ def register_sd_tools(mcp: FastMCP) -> None:
         description: str = "",
         count: int = 1,
     ) -> str:
-        """
-        Сгенерировать изображение через Stable Diffusion (txt2img).
-
-        В ответе — HTTP URL вида {PUBLIC_BASE_URL}/media/generated/...
-        """
-        return generate_image(
-            prompt=prompt,
-            negative_prompt=negative_prompt,
-            steps=steps,
-            width=width,
-            height=height,
-            cfg_scale=cfg_scale,
-            sampler_name=sampler_name,
-            scheduler=scheduler,
-            shift=shift,
-            seed=seed,
-            restore_faces=restore_faces,
-            tiling=tiling,
-            description=description,
-            count=count,
-        )
+        """Generate an image through the same executor and SD limit as chat."""
+        return await _execute("generate_image", {
+            "prompt": prompt, "negative_prompt": negative_prompt, "steps": steps,
+            "width": width, "height": height, "cfg_scale": cfg_scale,
+            "sampler_name": sampler_name, "scheduler": scheduler, "shift": shift,
+            "seed": seed, "restore_faces": restore_faces, "tiling": tiling,
+            "description": description, "count": count,
+        })
 
     @mcp.tool()
-    def img2img_tool(
+    async def img2img_tool(
         prompt: str,
         init_image_url: str,
         negative_prompt: str | None = None,
@@ -816,28 +827,18 @@ def register_sd_tools(mcp: FastMCP) -> None:
         resize_mode: int = 0,
         description: str = "",
     ) -> str:
-        """Доработать изображение (img2img). init_image_url — URL из чата; 0 = размер исходника."""
-        return img2img(
-            prompt=prompt,
-            init_image_url=init_image_url,
-            negative_prompt=negative_prompt,
-            steps=steps,
-            width=width,
-            height=height,
-            cfg_scale=cfg_scale,
-            sampler_name=sampler_name,
-            scheduler=scheduler,
-            shift=shift,
-            seed=seed,
-            denoising_strength=denoising_strength,
-            restore_faces=restore_faces,
-            tiling=tiling,
-            resize_mode=resize_mode,
-            description=description,
-        )
+        """Edit an image through the shared executor and SD limit."""
+        return await _execute("img2img", {
+            "prompt": prompt, "init_image_url": init_image_url,
+            "negative_prompt": negative_prompt, "steps": steps, "width": width,
+            "height": height, "cfg_scale": cfg_scale, "sampler_name": sampler_name,
+            "scheduler": scheduler, "shift": shift, "seed": seed,
+            "denoising_strength": denoising_strength, "restore_faces": restore_faces,
+            "tiling": tiling, "resize_mode": resize_mode, "description": description,
+        })
 
     @mcp.tool()
-    def upscale_images_tool(
+    async def upscale_images_tool(
         file_urls: list[str],
         resize_mode: int = 0,
         upscaling_resize: int = 2,
@@ -846,31 +847,16 @@ def register_sd_tools(mcp: FastMCP) -> None:
         upscaler_1: str = "R-ESRGAN 4x+",
         upscaler_2: str = "None",
     ) -> str:
-        """Увеличить разрешение изображений (только локальные /media/generated/…)."""
-        return upscale_images(
-            file_urls=file_urls,
-            resize_mode=resize_mode,
-            upscaling_resize=upscaling_resize,
-            upscaling_resize_w=upscaling_resize_w,
-            upscaling_resize_h=upscaling_resize_h,
-            upscaler_1=upscaler_1,
-            upscaler_2=upscaler_2,
-        )
+        """Upscale local generated images through the shared executor."""
+        return await _execute("upscale_images", {
+            "file_urls": file_urls, "resize_mode": resize_mode,
+            "upscaling_resize": upscaling_resize,
+            "upscaling_resize_w": upscaling_resize_w,
+            "upscaling_resize_h": upscaling_resize_h,
+            "upscaler_1": upscaler_1, "upscaler_2": upscaler_2,
+        })
 
     @mcp.tool()
-    def get_gallery_tool(limit: int = 20) -> str:
-        """Список последних сгенерированных изображений."""
-        import asyncio
-
-        from app.integrations.tool_executor import ToolExecutor
-        from app.integrations.tools.handlers import handle_get_gallery
-
-        async def _run() -> str:
-            executor = ToolExecutor(
-                cancel_event=asyncio.Event(),
-                subagent_depth=0,
-            )
-            result = await handle_get_gallery(executor, {"limit": int(limit)})
-            return result.content
-
-        return asyncio.run(_run())
+    async def get_gallery_tool(limit: int = 20) -> str:
+        """List recent generated images on the application async lifecycle."""
+        return await _execute("get_gallery", {"limit": int(limit)})

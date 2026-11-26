@@ -59,7 +59,9 @@ async def api_gallery_favorite(
 ) -> dict:
     source = payload.source.strip().lower()
     if source not in {"db", "disk"}:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="source должен быть db или disk")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="source должен быть db или disk"
+        )
     media_id = payload.id.strip()
     owner = await require_gallery_owner_user(db, user)
     repo = MediaFavoriteRepository(db)
@@ -89,7 +91,9 @@ async def api_gallery_favorite_state(
 ) -> dict:
     source_norm = source.strip().lower()
     if source_norm not in {"db", "disk"}:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="source должен быть db или disk")
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="source должен быть db или disk"
+        )
     media_id = id.strip()
     owner_id = await resolve_gallery_owner_id(db, user)
     repo = MediaFavoriteRepository(db)
@@ -142,7 +146,9 @@ async def api_purge_gallery_all(
     """Удалить все изображения галереи (с подтверждением на клиенте)."""
     stats = await purge_all_gallery(db, purge_messages=purge_messages)
     await db.commit()
-    await broadcast_gallery_update("purge_all", count=stats.get("deleted_db", 0) + stats.get("deleted_disk", 0))
+    await broadcast_gallery_update(
+        "purge_all", count=stats.get("deleted_db", 0) + stats.get("deleted_disk", 0)
+    )
     return stats
 
 

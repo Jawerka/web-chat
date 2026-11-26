@@ -12,13 +12,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.db.models import GalleryKind, MediaAsset, User
 from app.db.repositories import MediaAssetRepository, UserRepository
+from app.integrations.sd_filename import resolve_upload_display_name
 from app.security.media_encryption import (
     decrypt_blob,
     encrypt_blob,
     encryption_version_encrypted,
     encryption_version_plain,
 )
-from app.integrations.sd_filename import resolve_upload_display_name
 from app.services.sd_metadata import SdMetadata, extract_sd_metadata_from_bytes
 
 

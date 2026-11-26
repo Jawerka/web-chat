@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 import pytest
 
-from app.integrations.llm_client import LLMClient, _MODEL_CACHE
+from app.integrations.llm_client import _MODEL_CACHE, LLMClient
 
 
 @pytest.fixture(autouse=True)

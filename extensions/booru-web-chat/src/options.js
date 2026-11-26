@@ -1,4 +1,4 @@
-const DEFAULT_WEB_CHAT_URL = "http://192.168.88.44:8090";
+const DEFAULT_WEB_CHAT_URL = "http://192.168.88.38:8090";
 const DEFAULT_PRESET = "img2img";
 
 const form = document.getElementById("options-form");

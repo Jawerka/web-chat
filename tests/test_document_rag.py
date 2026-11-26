@@ -36,7 +36,10 @@ async def test_index_and_search_documents(
 ) -> None:
     from app.db import session as db_session
     from app.db.repositories import AttachmentRepository
-    from app.services.document_rag_service import index_attachment_rag, search_conversation_documents
+    from app.services.document_rag_service import (
+        index_attachment_rag,
+        search_conversation_documents,
+    )
     from tests.helpers import api_create_conversation
 
     conv = await api_create_conversation(client, "[pytest] document rag")

@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import os
 
+from tests.bootstrap import prepare_test_environment
+
+prepare_test_environment()
+
 # До импорта app — не писать pytest-прогоны в production logs/web-chat.log
 os.environ.setdefault("WEB_CHAT_DISABLE_LOG_FILE", "1")
 
@@ -16,11 +20,10 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from app.db.session import dispose_database, init_db
-from tests.safety import safe_configure_database
 from app.main import create_app
 from tests.cleanup import run_session_cleanup
 from tests.conventions import format_test_conversation_title
-from tests.safety import assert_not_using_production_database
+from tests.safety import assert_not_using_production_database, safe_configure_database
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -30,7 +33,8 @@ def pytest_configure(config: pytest.Config) -> None:
     )
     config.addinivalue_line(
         "markers",
-        "load: опциональные integration/load-тесты (WS, параллельность, SD tools); pytest -m 'not load' для быстрого прогона",
+        "load: опциональные integration/load-тесты (WS, параллельность, SD tools); "
+        "pytest -m 'not load' для быстрого прогона",
     )
 
 
@@ -99,6 +103,7 @@ def _track_created_conversations(monkeypatch: pytest.MonkeyPatch) -> None:
         preset_id,
         owner_user_id=None,
         composer_draft_text=None,
+        **kwargs,
     ):
         conversation = await original_create(
             self,
@@ -106,6 +111,7 @@ def _track_created_conversations(monkeypatch: pytest.MonkeyPatch) -> None:
             preset_id=preset_id,
             owner_user_id=owner_user_id,
             composer_draft_text=composer_draft_text,
+            **kwargs,
         )
         if should_register_test_conversation(title):
             record_test_conversation_id(conversation.id)
@@ -163,3 +169,60 @@ async def client(tmp_path: Path) -> AsyncIterator[AsyncClient]:
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         yield ac
     await dispose_database()
+
+
+@pytest.fixture
+async def isolated_session_factory(tmp_path: Path):
+    """Явная фабрика сессий на новой временной SQLite для одного теста."""
+    from app.db import session as db_session
+
+    await dispose_database()
+    safe_configure_database(f"sqlite+aiosqlite:///{tmp_path / 'isolated.sqlite'}")
+    await init_db()
+    assert_not_using_production_database()
+    try:
+        yield db_session.async_session_factory
+    finally:
+        await dispose_database()
+
+
+@pytest.fixture(autouse=True)
+async def _isolated_heavy_job_queue(monkeypatch: pytest.MonkeyPatch):
+    """Не переносить общую очередь между циклами событий разных тестов."""
+    import asyncio
+    import importlib
+
+    from app.config import settings
+    from app.services.agent import tool_call_handler
+    from app.services.job_queue import HeavyJobQueue
+
+    monkeypatch.setattr(tool_call_handler, "_SD_TOOL_SEMAPHORE", asyncio.Semaphore(1))
+    queue = HeavyJobQueue(settings.job_queue_workers)
+    for module_name in (
+        "app.services.job_queue",
+        "app.main",
+        "app.services.attachment_service",
+        "app.services.shutdown_service",
+        "app.services.health_service",
+        "app.integrations.tool_executor",
+        "app.integrations.wd_tagger_service",
+    ):
+        module = importlib.import_module(module_name)
+        if hasattr(module, "heavy_job_queue"):
+            monkeypatch.setattr(module, "heavy_job_queue", queue)
+    try:
+        yield queue
+    finally:
+        if queue._started:
+            await queue.stop(drain_timeout=0)
+        from app.api import ws_events
+
+        flush_task = ws_events._logs_flush_task
+        if flush_task is not None and not flush_task.done():
+            if flush_task.get_loop() is asyncio.get_running_loop():
+                flush_task.cancel()
+                await asyncio.gather(flush_task, return_exceptions=True)
+            elif flush_task.get_loop().is_running():
+                flush_task.get_loop().call_soon_threadsafe(flush_task.cancel)
+        ws_events._logs_flush_task = None
+        ws_events._logs_batch = []

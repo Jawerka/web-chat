@@ -49,8 +49,10 @@ async def test_emit_turn_done_sends_done_before_scheduling_title() -> None:
         session_cm.__aenter__.return_value.commit = AsyncMock()
         ots.return_value = session_cm
 
+        durable_session = MagicMock()
+        durable_session.commit = AsyncMock()
         await mp.emit_turn_done(
-            MagicMock(),
+            durable_session,
             conv_id,
             assistant,
             emit,
@@ -101,8 +103,10 @@ async def test_emit_turn_done_without_title_only_done() -> None:
         session_cm.__aenter__.return_value.commit = AsyncMock()
         ots.return_value = session_cm
 
+        durable_session = MagicMock()
+        durable_session.commit = AsyncMock()
         await mp.emit_turn_done(
-            MagicMock(),
+            durable_session,
             uuid.uuid4(),
             SimpleNamespace(id=uuid.uuid4()),
             emit,

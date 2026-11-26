@@ -41,3 +41,27 @@ def test_extract_pdf(tmp_path: Path) -> None:
 
     text = extract_text_from_file(path, "application/pdf")
     assert "PDF" in text or "теста" in text
+
+
+def test_extract_docx_paragraphs_and_table_cells_in_document_order(tmp_path: Path) -> None:
+    from docx import Document
+
+    path = tmp_path / "with-table.docx"
+    doc = Document()
+    doc.add_paragraph("До таблицы")
+    table = doc.add_table(rows=2, cols=2)
+    table.cell(0, 0).text = "Имя"
+    table.cell(0, 1).text = "Значение"
+    table.cell(1, 0).text = "Температура"
+    table.cell(1, 1).text = "18 C"
+    doc.add_paragraph("После таблицы")
+    doc.save(path)
+
+    text = extract_text_from_file(
+        path,
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    )
+    assert text.index("До таблицы") < text.index("Таблица 1, строка 1")
+    assert text.index("Таблица 1, строка 2") < text.index("После таблицы")
+    assert "1=Имя | 2=Значение" in text
+    assert "1=Температура | 2=18 C" in text

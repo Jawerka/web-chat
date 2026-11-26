@@ -113,9 +113,9 @@ def test_rewrite_asset_url_to_llm_variant() -> None:
 @pytest.mark.asyncio
 async def test_serve_asset_llm_endpoint(client) -> None:
     """GET /media/asset/{id}/llm отдаёт тело ≤ лимита для большого asset."""
+    from app.config import settings as app_settings
     from app.db import session as db_session
     from app.services.media_service import MediaService
-    from app.config import settings as app_settings
 
     raw = _rgb_png_bytes(2200, 2200)
     async with db_session.async_session_factory() as session:
@@ -154,9 +154,9 @@ async def test_serve_asset_llm_endpoint(client) -> None:
 @pytest.mark.asyncio
 async def test_serve_asset_llm_webp_becomes_jpeg(client) -> None:
     """WebP во вложении → /llm отдаёт JPEG для llama-server."""
+    from app.config import settings as app_settings
     from app.db import session as db_session
     from app.services.media_service import MediaService
-    from app.config import settings as app_settings
 
     buf = io.BytesIO()
     Image.new("RGB", (128, 128), color=(40, 80, 120)).save(buf, format="WEBP", quality=85)

@@ -10,9 +10,29 @@
   const ACCEPTED_UPLOAD_ACCEPT =
     'image/jpeg,image/png,image/webp,image/gif,image/*,application/pdf,.docx,text/plain,text/csv';
 
-  function readComposerDrafts() {
+  function composerDraftId(app) {
+    if (app._composerDraftId) return app._composerDraftId;
+    const storageKey = 'webchat_composer_draft_id_v1';
     try {
-      const raw = localStorage.getItem(COMPOSER_DRAFTS_STORAGE_KEY);
+      app._composerDraftId = sessionStorage.getItem(storageKey);
+      if (!app._composerDraftId) {
+        app._composerDraftId = window.createClientUuid();
+        sessionStorage.setItem(storageKey, app._composerDraftId);
+      }
+    } catch {
+      app._composerDraftId = window.createClientUuid();
+    }
+    return app._composerDraftId;
+  }
+
+  function draftStorageKey(convId, app) {
+    return `${convId}:${composerDraftId(app)}`;
+  }
+
+  function readComposerDrafts(app = null) {
+    try {
+      const suffix = app ? composerDraftId(app) : 'legacy';
+      const raw = localStorage.getItem(`${COMPOSER_DRAFTS_STORAGE_KEY}:${suffix}`);
       if (!raw) return {};
       const parsed = JSON.parse(raw);
       return parsed && typeof parsed === 'object' ? parsed : {};
@@ -23,7 +43,7 @@
 
   function writeComposerDrafts(app, drafts) {
     try {
-      localStorage.setItem(COMPOSER_DRAFTS_STORAGE_KEY, JSON.stringify(drafts));
+      localStorage.setItem(`${COMPOSER_DRAFTS_STORAGE_KEY}:${composerDraftId(app)}`, JSON.stringify(drafts));
     } catch (err) {
       app.log?.warn('chat', `Не удалось сохранить черновик: ${err.message}`);
     }
@@ -49,7 +69,7 @@
       updatedAt: Date.now(),
     };
     try {
-      localStorage.setItem(COMPOSER_DRAFTS_STORAGE_KEY, JSON.stringify(drafts));
+      localStorage.setItem(`${COMPOSER_DRAFTS_STORAGE_KEY}:legacy`, JSON.stringify(drafts));
     } catch {
       // ignore quota errors
     }
@@ -119,20 +139,22 @@
       size_bytes: a.size_bytes,
       preview_url: a.preview_url,
     }));
-    const drafts = readComposerDrafts();
+    const drafts = readComposerDrafts(app);
+    const key = draftStorageKey(convId, app);
     if (!text.trim() && !attachments.length) {
-      delete drafts[convId];
+      delete drafts[key];
     } else {
-      drafts[convId] = { text, attachments, updatedAt: Date.now() };
+      drafts[key] = { text, attachments, updatedAt: Date.now() };
     }
     writeComposerDrafts(app, drafts);
   }
 
   function clearDraft(app, convId) {
     if (!convId) return;
-    const drafts = readComposerDrafts();
-    if (!drafts[convId]) return;
-    delete drafts[convId];
+    const drafts = readComposerDrafts(app);
+    const key = draftStorageKey(convId, app);
+    if (!drafts[key]) return;
+    delete drafts[key];
     writeComposerDrafts(app, drafts);
   }
 
@@ -167,9 +189,20 @@
     }
   }
 
+  function hasLocalDraft(app, convId) {
+    if (!convId) return false;
+    const drafts = readComposerDrafts(app);
+    const draft = drafts[draftStorageKey(convId, app)] || drafts[convId];
+    if (!draft) return false;
+    const text = typeof draft.text === 'string' ? draft.text.trim() : '';
+    const attachments = Array.isArray(draft.attachments) ? draft.attachments : [];
+    return Boolean(text || attachments.length);
+  }
+
   function restoreServerDraft(app, conv) {
     if (!conv?.id) return false;
     if ((conv.message_count ?? 0) > 0) return false;
+    if (hasLocalDraft(app, conv.id)) return false;
     const text = conv.composer_text ?? '';
     const attachments = conv.pending_attachments ?? [];
     if (!text && !attachments.length) return false;
@@ -181,7 +214,13 @@
 
   function restoreDraft(app, convId) {
     if (!convId) return;
-    const draft = readComposerDrafts()[convId];
+    const pending = app._pendingSendAttempt;
+    if (pending?.conversationId === convId) {
+      applyDraftToUi(app, { text: pending.text || '', attachments: pending.attachments || [] });
+      return;
+    }
+    const drafts = readComposerDrafts(app);
+    const draft = drafts[draftStorageKey(convId, app)] || drafts[convId];
     if (!draft) return;
 
     if (typeof draft.text === 'string' && app.$.userInput) {
@@ -467,6 +506,7 @@
     const fd = new FormData();
     for (const f of files) fd.append('files', f);
     fd.append('conversation_id', app.currentConvId);
+    fd.append('draft_id', composerDraftId(app));
 
     setUploading(app, true);
     try {
@@ -596,6 +636,7 @@
   window.WebChatComposer = {
     COMPOSER_DRAFTS_STORAGE_KEY,
     PENDING_ATTACHMENTS_KEY,
+    getDraftId: composerDraftId,
     ACCEPTED_UPLOAD_ACCEPT,
     hasPayload,
     isBusy,

@@ -68,6 +68,32 @@ async def test_get_conversation_returns_server_draft(
 
 
 @pytest.mark.asyncio
+async def test_from_image_draft_visible_with_client_draft_id(
+    client: AsyncClient,
+    test_conv_title: str,
+) -> None:
+    title = format_test_conversation_title("draft_client_id")
+    r = await client.post(
+        "/api/conversations/from-image",
+        data={"text": "tags with tab", "title": title, "preset_slug": "img2img"},
+        files=[("image", ("shot.png", MINIMAL_PNG, "image/png"))],
+    )
+    assert r.status_code == 201, r.text
+    data = r.json()
+
+    detail = await client.get(
+        f"/api/conversations/{data['conversation_id']}",
+        params={"draft_id": "tab-a"},
+    )
+    assert detail.status_code == 200
+    body = detail.json()
+    assert body["composer_text"] == "tags with tab"
+    assert [item["id"] for item in body["pending_attachments"]] == [
+        data["attachments"][0]["id"],
+    ]
+
+
+@pytest.mark.asyncio
 async def test_post_conversation_text_only_handoff(client: AsyncClient) -> None:
     title = format_test_conversation_title("text_only")
     r = await client.post(
@@ -186,7 +212,7 @@ async def test_get_hides_pending_when_conversation_has_messages(
     test_conv_title: str,
 ) -> None:
     """GET не отдаёт pending, если в беседе уже есть сообщения (даже при сироте в БД)."""
-    from app.db.models import Message, MessageRole
+    from app.db.models import MessageRole
     from app.db.repositories import AttachmentRepository, MessageRepository
     from tests.helpers import api_create_conversation
 
@@ -266,3 +292,39 @@ async def test_get_empty_pending_after_send_with_attachment(
             ),
         )
         assert list(pending.scalars().all()) == []
+
+
+@pytest.mark.asyncio
+async def test_conversation_detail_scopes_pending_attachments_to_draft(
+    client: AsyncClient,
+    test_conv_title: str,
+) -> None:
+    from app.db import session as db_session
+    from app.db.repositories import AttachmentRepository
+    from tests.helpers import api_create_conversation
+
+    conv = await api_create_conversation(client, test_conv_title)
+    conv_id = uuid.UUID(conv["id"])
+    ids = {}
+    async with db_session.async_session_factory() as session:
+        repo = AttachmentRepository(session)
+        for draft_id in ("tab-a", "tab-b"):
+            attachment = await repo.create(
+                attachment_id=uuid.uuid4(),
+                original_name=f"{draft_id}.txt",
+                mime_type="text/plain",
+                size_bytes=1,
+                storage_path=f"{draft_id}.txt",
+                conversation_id=conv_id,
+                draft_id=draft_id,
+            )
+            ids[draft_id] = str(attachment.id)
+        await session.commit()
+
+    detail = await client.get(
+        f"/api/conversations/{conv_id}", params={"draft_id": "tab-a"},
+    )
+    assert detail.status_code == 200
+    payload = detail.json()
+    assert [item["id"] for item in payload["pending_attachments"]] == [ids["tab-a"]]
+    assert payload["composer_text"] == ""

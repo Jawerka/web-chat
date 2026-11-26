@@ -19,14 +19,16 @@ _CHAT_CACHE_BUST_JS = (
     "chat-composer.js",
     "chat-messages.js",
     "chat/streaming-controller.js",
+    "chat/send-controller.js",
+    "chat/sidebar-controller.js",
 )
 
 
-def _static_js_cache_bust(*relative_names: str) -> str:
+def _static_asset_cache_bust(*relative_names: str) -> str:
     """mtime-based query value so hotfixed chat JS is not served from browser cache."""
     latest = 0
     for name in relative_names:
-        path = _ROOT / "static" / "js" / name
+        path = _ROOT / "static" / name
         try:
             latest = max(latest, int(path.stat().st_mtime))
         except OSError:
@@ -52,7 +54,10 @@ async def chat_page(request: Request) -> HTMLResponse:
         "chat.html",
         {
             "title": "web-chat",
-            "static_js_v": _static_js_cache_bust(*_CHAT_CACHE_BUST_JS),
+            "static_js_v": _static_asset_cache_bust(
+                *(f"js/{name}" for name in _CHAT_CACHE_BUST_JS)
+            ),
+            "static_css_v": _static_asset_cache_bust("css/chat-messages.css"),
         },
     )
 

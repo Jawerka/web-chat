@@ -22,7 +22,9 @@ def generate_media_token() -> bytes:
     return secrets.token_bytes(32)
 
 
-def derive_media_key(media_token: bytes, *, auth_secret: str, asset_id: uuid.UUID | None = None) -> bytes:
+def derive_media_key(
+    media_token: bytes, *, auth_secret: str, asset_id: uuid.UUID | None = None
+) -> bytes:
     """AES-256 ключ из токена пользователя и секрета приложения."""
     if len(media_token) < 16:
         raise ValueError("media_token слишком короткий")

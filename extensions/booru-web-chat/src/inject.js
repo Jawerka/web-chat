@@ -1,9 +1,10 @@
-import { extractTags, extractImageUrl } from "./extractors/index.js";
+import { extractTags, extractImageUrl, extractImageCandidates } from "./extractors/index.js";
 import { formatTags } from "./format.js";
 
 function extractPage() {
   const tags = extractTags(document);
-  const imageUrl = extractImageUrl(document);
+  const imageCandidates = extractImageCandidates(document);
+  const imageUrl = imageCandidates[0] || extractImageUrl(document) || null;
 
   if (tags.length === 0) {
     return { ok: false, error: "No tags found on this page" };
@@ -15,7 +16,8 @@ function extractPage() {
     count: tags.length,
     text,
     tags,
-    imageUrl: imageUrl || null,
+    imageUrl,
+    imageCandidates,
     pageUrl: document.location?.href ?? "",
   };
 }

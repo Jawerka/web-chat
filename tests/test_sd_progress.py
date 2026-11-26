@@ -51,7 +51,15 @@ def test_fetch_sd_progress_includes_preview() -> None:
         snap = fetch_sd_progress("http://sd.test:7860")
 
     assert snap is not None
-    assert snap["preview"] == f"data:image/png;base64,{tiny_png_b64}"
+    import base64
+    import io
+
+    from PIL import Image
+
+    assert snap["preview"].startswith("data:image/webp;base64,")
+    with Image.open(io.BytesIO(base64.b64decode(snap["preview"].split(",", 1)[1]))) as image:
+        assert image.size == (1, 1)
+        assert image.format == "WEBP"
 
 
 def test_fetch_sd_progress_idle() -> None:

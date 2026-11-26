@@ -45,9 +45,29 @@ async def run_sqlite_migrations(engine: AsyncEngine) -> None:
         await _migrate_preset_prompts(conn)
         await _migrate_gallery_plan_new(conn)
         await _migrate_upload_gallery_sort_order(conn)
-        await _migrate_subagent_runs(conn)
+        await _migrate_turn_draft_durability(conn)
+        await _archive_legacy_subagent_runs(conn)
         await _normalize_dashed_uuid_ids(conn)
         await _normalize_sqlite_enum_names(conn)
+
+
+
+
+async def _archive_legacy_subagent_runs(conn) -> None:
+    """Keep old run records for reference without loading them into the app."""
+    result = await conn.execute(
+        text("SELECT name FROM sqlite_master WHERE type='table' AND name='subagent_runs'"),
+    )
+    if result.fetchone() is None:
+        return
+    archived = await conn.execute(
+        text("SELECT name FROM sqlite_master WHERE type='table' AND name='subagent_runs_archive'"),
+    )
+    if archived.fetchone() is None:
+        await conn.execute(text("ALTER TABLE subagent_runs RENAME TO subagent_runs_archive"))
+        logger.info("Миграция: subagent_runs → subagent_runs_archive")
+
+
 
 
 async def _migrate_document_chunks(conn) -> None:
@@ -76,55 +96,16 @@ async def _migrate_document_chunks(conn) -> None:
         text("CREATE INDEX ix_document_chunks_attachment_id ON document_chunks (attachment_id)"),
     )
     await conn.execute(
-        text("CREATE INDEX ix_document_chunks_conversation_id ON document_chunks (conversation_id)"),
+        text(
+            "CREATE INDEX ix_document_chunks_conversation_id "
+            "ON document_chunks (conversation_id)"
+        ),
     )
     logger.info("Миграция: таблица document_chunks")
 
 
-async def _migrate_subagent_runs(conn) -> None:
-    """007: учёт запусков субагентов."""
-    result = await conn.execute(
-        text("SELECT name FROM sqlite_master WHERE type='table' AND name='subagent_runs'"),
-    )
-    if result.fetchone() is not None:
-        return
-    await conn.execute(
-        text(
-            """
-            CREATE TABLE subagent_runs (
-                id TEXT PRIMARY KEY,
-                conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
-                source_user_message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
-                parent_run_id TEXT REFERENCES subagent_runs(id) ON DELETE SET NULL,
-                depth INTEGER NOT NULL,
-                role VARCHAR(16) NOT NULL,
-                status VARCHAR(16) NOT NULL,
-                task TEXT NOT NULL,
-                brief TEXT,
-                result_summary TEXT,
-                result_json TEXT,
-                trace_json TEXT,
-                error_message TEXT,
-                started_at DATETIME,
-                finished_at DATETIME,
-                created_at DATETIME NOT NULL DEFAULT (CURRENT_TIMESTAMP)
-            )
-            """,
-        ),
-    )
-    await conn.execute(
-        text(
-            "CREATE INDEX ix_subagent_runs_conversation_source "
-            "ON subagent_runs (conversation_id, source_user_message_id)"
-        ),
-    )
-    await conn.execute(
-        text("CREATE INDEX ix_subagent_runs_parent_run_id ON subagent_runs (parent_run_id)"),
-    )
-    await conn.execute(
-        text("CREATE INDEX ix_subagent_runs_status ON subagent_runs (status)"),
-    )
-    logger.info("Миграция: таблица subagent_runs")
+
+
 
 
 async def _migrate_users_auth(conn) -> None:
@@ -372,7 +353,10 @@ async def _migrate_preset_prompts(conn) -> None:
     result = await conn.execute(text("SELECT id FROM presets WHERE slug = 'image_gen' LIMIT 1"))
     if result.fetchone() is not None:
         await conn.execute(
-            text("UPDATE presets SET system_prompt = :prompt, name = :name WHERE slug = 'image_gen'"),
+            text(
+                "UPDATE presets SET system_prompt = :prompt, name = :name "
+                "WHERE slug = 'image_gen'"
+            ),
             {
                 "prompt": IMAGE_GEN_PROMPT,
                 "name": "Генерация с нуля (txt2img)",
@@ -411,3 +395,30 @@ async def _migrate_preset_prompts(conn) -> None:
     await conn.execute(
         text("UPDATE presets SET sort_order = 3 WHERE slug = 'document_analysis'"),
     )
+
+
+async def _migrate_turn_draft_durability(conn) -> None:
+    """Idempotency keys and per-composer ownership for legacy SQLite databases."""
+    for table, column, ddl in (
+        ("messages", "client_message_id", "ALTER TABLE messages ADD COLUMN client_message_id TEXT"),
+        ("attachments", "draft_id", "ALTER TABLE attachments ADD COLUMN draft_id TEXT"),
+    ):
+        result = await conn.execute(text(f"PRAGMA table_info({table})"))
+        cols = {row[1] for row in result.fetchall()}
+        if cols and column not in cols:
+            await conn.execute(text(ddl))
+    result = await conn.execute(
+        text("SELECT name FROM sqlite_master WHERE type='table' AND name='messages'")
+    )
+    if result.fetchone() is not None:
+        await conn.execute(text(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_messages_conversation_client_id "
+            "ON messages (conversation_id, client_message_id)"
+        ))
+    result = await conn.execute(
+        text("SELECT name FROM sqlite_master WHERE type='table' AND name='attachments'")
+    )
+    if result.fetchone() is not None:
+        await conn.execute(
+            text("CREATE INDEX IF NOT EXISTS ix_attachments_draft_id ON attachments (draft_id)")
+        )

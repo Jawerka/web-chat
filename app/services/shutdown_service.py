@@ -8,8 +8,9 @@ import logging
 
 from app.api.ws_manager import manager
 from app.config import settings
-from app.services.job_queue import heavy_job_queue
+from app.integrations.mcp_loop import begin_shutdown
 from app.integrations.wd_tagger_service import wd_tagger_service
+from app.services.job_queue import heavy_job_queue
 
 logger = logging.getLogger(__name__)
 
@@ -20,6 +21,7 @@ SHUTDOWN_WS_REASON = "server_shutdown"
 async def graceful_shutdown() -> None:
     """Вызывается из lifespan при остановке приложения."""
     logger.info("Graceful shutdown: начало")
+    begin_shutdown()
 
     for cid in list(manager.busy_conversation_ids()):
         manager.cancel_turn(cid)

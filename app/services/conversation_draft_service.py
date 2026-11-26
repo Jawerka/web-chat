@@ -27,6 +27,7 @@ async def build_conversation_detail_out(
     conversation: Conversation,
     *,
     in_progress: bool = False,
+    draft_id: str | None = None,
 ) -> ConversationDetailOut:
     """Беседа + composer_text + pending attachments (только для пустых бесед)."""
     msg_repo = MessageRepository(session)
@@ -39,7 +40,9 @@ async def build_conversation_detail_out(
         composer_text = ""
         pending_out: list[AttachmentOut] = []
     else:
-        pending = await att_repo.list_pending_for_conversation(conversation.id)
+        pending = await att_repo.list_pending_for_conversation(
+            conversation.id, draft_id=draft_id,
+        )
         composer_text = conversation.composer_draft_text or ""
         pending_out = [attachment_out(att_service, a) for a in pending]
 

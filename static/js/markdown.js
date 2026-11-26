@@ -209,29 +209,6 @@ function extractPreCode(pre) {
   return (clone.textContent || '').trim();
 }
 
-async function copyTextToClipboard(text) {
-  if (!text) return false;
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    ta.setAttribute('readonly', '');
-    ta.style.position = 'fixed';
-    ta.style.left = '-9999px';
-    document.body.appendChild(ta);
-    ta.select();
-    try {
-      return document.execCommand('copy');
-    } catch {
-      return false;
-    } finally {
-      ta.remove();
-    }
-  }
-}
-
 function flashCodeCopySuccess(btn) {
   if (!btn) return;
   clearTimeout(btn._copyFlashTimer);
@@ -272,7 +249,7 @@ function enhanceCodeCopyButtons(root) {
         if (window.WebChatToast) window.WebChatToast.show('Нет кода для копирования', 'error');
         return;
       }
-      const ok = await copyTextToClipboard(code);
+      const ok = await window.copyTextToClipboard(code);
       if (ok) {
         flashCodeCopySuccess(btn);
       } else if (window.WebChatToast) {

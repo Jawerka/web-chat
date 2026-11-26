@@ -8,7 +8,7 @@ import re
 import uuid
 from dataclasses import dataclass
 
-from fastapi import Depends, Header, HTTPException, Request, WebSocket, status
+from fastapi import Depends, Header, HTTPException, Request, WebSocket, WebSocketException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -78,12 +78,29 @@ async def resolve_request_user_from_websocket(
                 user = await UserRepository(db).get_by_id(user_id)
                 if user is not None and user.is_active:
                     return request_user_from_model(user)
-        if not settings.multi_user_allow_header_fallback:
-            return None
+        return None
     return await resolve_request_user_from_header(
         db,
         user_slug=websocket.headers.get("x-web-chat-user"),
     )
+
+
+async def require_websocket_user(
+    websocket: WebSocket,
+    db: AsyncSession,
+) -> RequestUser | None:
+    """При включённом входе требовать сессию до WebSocket accept."""
+    try:
+        user = await resolve_request_user_from_websocket(websocket, db)
+    except ValueError as exc:
+        raise WebSocketException(
+            code=status.WS_1008_POLICY_VIOLATION, reason=str(exc),
+        ) from exc
+    if settings.auth_enabled and user is None:
+        raise WebSocketException(
+            code=status.WS_1008_POLICY_VIOLATION, reason="Требуется вход",
+        )
+    return user
 
 
 async def get_request_user(

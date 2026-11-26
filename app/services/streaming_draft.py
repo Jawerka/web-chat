@@ -13,7 +13,6 @@ from typing import Any
 from app.config import settings
 from app.db.models import MessageRole
 from app.db.repositories import ConversationRepository, MessageRepository
-from app.services.agent.subagent.status import public_subagent_item, title_for_role
 from app.services.turn_db import open_turn_session
 from app.services.turn_realtime import turn_realtime
 from app.services.turn_status import STREAMING, TOOL_RUNNING, patch_active_turn_phase
@@ -39,8 +38,12 @@ class AssistantStreamDraft:
         self._reasoning_buffer = ""
         self._flush_lock = asyncio.Lock()
         self._pending_flush = False
+        self._flush_task: asyncio.Task[None] | None = None
+        self._flush_wakeup = asyncio.Event()
+        self._flush_immediate = False
         self._last_flushed_len = 0
         self._is_discarded = False
+        self._finalizing = False
 
     @property
     def message_id(self) -> uuid.UUID | None:
@@ -61,145 +64,6 @@ class AssistantStreamDraft:
 
     def _content_json(self) -> dict[str, Any]:
         return dict(self._json_cache)
-
-    def _subagent_persist_fields(self) -> dict[str, Any]:
-        """Поля субагентов для патчей, которые иначе затирают снимок."""
-        cj = self._content_json()
-        fields: dict[str, Any] = {
-            "active_subagents": [
-                dict(x)
-                for x in (cj.get("active_subagents") or [])
-                if isinstance(x, dict)
-            ],
-        }
-        raw_subagents = cj.get("subagents")
-        if raw_subagents is not None:
-            fields["subagents"] = [
-                dict(x) for x in raw_subagents if isinstance(x, dict)
-            ]
-        return fields
-
-    def terminal_subagents_items(self) -> list[dict[str, Any]]:
-        """Копия терминального снимка ``content_json.subagents`` (без мутации)."""
-        return [
-            dict(x)
-            for x in (self._content_json().get("subagents") or [])
-            if isinstance(x, dict) and x.get("id")
-        ]
-
-    async def take_terminal_subagents_snapshot(self) -> list[dict[str, Any]]:
-        """Вернуть терминальный снимок и очистить ``active_subagents`` перед finalize."""
-        snapshot = self.terminal_subagents_items()
-        if self._draft_id is not None and not self._is_discarded:
-            await self._update_content_json({"active_subagents": []})
-        else:
-            merged = self._content_json()
-            merged["active_subagents"] = []
-            self._json_cache = merged
-        return snapshot
-
-    def bind_subagent_emit(self, emit: EventEmitter) -> EventEmitter:
-        """Обернуть emit: subagent_* ещё пишутся в content_json.active_subagents."""
-
-        async def wrapped(event_type: str, payload: dict[str, Any]) -> None:
-            await emit(event_type, payload)
-            await self.apply_subagent_event(event_type, payload)
-
-        return wrapped
-
-    async def apply_subagent_event(
-        self,
-        event_type: str,
-        payload: dict[str, Any],
-    ) -> None:
-        """Обновить active_subagents / subagents черновика для F5 (без пузырей worker)."""
-        if event_type not in {"subagent_start", "subagent_progress", "subagent_done"}:
-            return
-        try:
-            await self._ensure_message()
-            items = [
-                dict(x)
-                for x in (self._content_json().get("active_subagents") or [])
-                if isinstance(x, dict)
-            ]
-            run_id = str(payload.get("id") or "")
-            if not run_id:
-                return
-            patch: dict[str, Any]
-            if event_type == "subagent_start":
-                role = str(payload.get("role") or "general")
-                entry = {
-                    "id": run_id,
-                    "role": role,
-                    "status": "running",
-                    "title": str(payload.get("title") or title_for_role(role)),
-                }
-                if payload.get("depth") is not None:
-                    entry["depth"] = payload.get("depth")
-                items = [x for x in items if str(x.get("id")) != run_id]
-                items.append(entry)
-                patch = {"active_subagents": items}
-            elif event_type == "subagent_progress":
-                updated = False
-                for item in items:
-                    if str(item.get("id")) != run_id:
-                        continue
-                    if payload.get("stage"):
-                        item["stage"] = payload.get("stage")
-                    if payload.get("detail"):
-                        item["detail"] = payload.get("detail")
-                    item["status"] = item.get("status") or "running"
-                    updated = True
-                    break
-                if not updated:
-                    return
-                patch = {"active_subagents": items}
-            else:
-                prior = next(
-                    (x for x in items if str(x.get("id")) == run_id),
-                    None,
-                )
-                items = [x for x in items if str(x.get("id")) != run_id]
-                role = str(
-                    (prior or {}).get("role")
-                    or payload.get("role")
-                    or "general"
-                )
-                prior_title = (prior or {}).get("title")
-                title = prior_title if isinstance(prior_title, str) else None
-                prior_depth = (prior or {}).get("depth")
-                depth = prior_depth if isinstance(prior_depth, int) else None
-                status = str(payload.get("status") or "succeeded")
-                summary = payload.get("summary")
-                if summary is not None:
-                    summary = str(summary)
-                terminal = public_subagent_item(
-                    run_id=run_id,
-                    role=role,
-                    status=status,
-                    depth=depth,
-                    title=title,
-                    summary=summary,
-                )
-                subagents = [
-                    dict(x)
-                    for x in (self._content_json().get("subagents") or [])
-                    if isinstance(x, dict)
-                ]
-                subagents = [x for x in subagents if str(x.get("id")) != run_id]
-                subagents.append(terminal)
-                patch = {
-                    "active_subagents": items,
-                    "subagents": subagents,
-                }
-            await self._update_content_json(patch)
-        except Exception:
-            logger.exception("AssistantStreamDraft: active_subagents update failed")
-
-    async def set_active_subagents(self, items: list[dict[str, Any]]) -> None:
-        """Записать снимок живых субагентов в content_json черновика."""
-        await self._ensure_message()
-        await self._update_content_json({"active_subagents": list(items)})
 
     async def _ensure_message(self) -> uuid.UUID:
         """Гарантировать черновик assistant в БД."""
@@ -223,7 +87,7 @@ class AssistantStreamDraft:
                     "images": [],
                     "image_asset_ids": [],
                     "streaming": True,
-                    **self._subagent_persist_fields(),
+
                 },
                 turn_phase=STREAMING,
                 legacy_phase="text",
@@ -280,6 +144,7 @@ class AssistantStreamDraft:
         if self._draft_id is None:
             await self._ensure_message()
         await self._emit("reasoning_delta", {"content": chunk})
+        self._schedule_flush()
 
     async def on_delta(self, chunk: str) -> None:
         if not chunk:
@@ -290,32 +155,69 @@ class AssistantStreamDraft:
         elif self._content_json().get("phase") == "tool":
             await self._update_content_json(
                 patch_active_turn_phase(
-                    {"active_tool": None, **self._subagent_persist_fields()},
+                    {"active_tool": None},
                     turn_phase=STREAMING,
                     legacy_phase="text",
                 ),
             )
         await self._emit("text_delta", {"content": chunk})
-        self._pending_flush = True
-        asyncio.create_task(self._debounced_flush())
-        if len(self._buffer) - self._last_flushed_len >= settings.stream_flush_min_bytes:
-            asyncio.create_task(self._flush_safe())
+        immediate = (
+            len(self._buffer) - self._last_flushed_len
+            >= settings.stream_flush_min_bytes
+        )
+        self._schedule_flush(immediate=immediate)
 
-    async def _debounced_flush(self) -> None:
-        await asyncio.sleep(0.35)
-        if self._is_discarded or not self._pending_flush:
+    def _schedule_flush(self, *, immediate: bool = False) -> None:
+        if self._is_discarded or self._finalizing:
             return
-        self._pending_flush = False
-        try:
-            await self.flush()
-        except Exception:
-            logger.exception("AssistantStreamDraft: debounced flush failed")
+        self._pending_flush = True
+        if immediate:
+            self._flush_immediate = True
+            self._flush_wakeup.set()
+        if self._flush_task is None or self._flush_task.done():
+            self._flush_task = asyncio.create_task(self._flush_worker())
 
-    async def _flush_safe(self) -> None:
+    async def _flush_worker(self) -> None:
         try:
-            await self.flush()
+            while self._pending_flush and not self._is_discarded and not self._finalizing:
+                if self._flush_immediate:
+                    self._flush_immediate = False
+                else:
+                    try:
+                        await asyncio.wait_for(self._flush_wakeup.wait(), timeout=0.35)
+                    except TimeoutError:
+                        pass
+                    self._flush_wakeup.clear()
+                    if self._flush_immediate:
+                        self._flush_immediate = False
+                if not self._pending_flush:
+                    continue
+                self._pending_flush = False
+                await self.flush()
+        except asyncio.CancelledError:
+            raise
         except Exception:
-            logger.exception("AssistantStreamDraft: flush task failed")
+            logger.exception("AssistantStreamDraft: periodic flush failed")
+        finally:
+            self._flush_task = None
+            if self._pending_flush and not self._is_discarded and not self._finalizing:
+                try:
+                    loop = asyncio.get_running_loop()
+                except RuntimeError:
+                    return
+                self._flush_task = loop.create_task(self._flush_worker())
+
+    async def flush_final(self) -> None:
+        """Stop periodic writes and durably persist the latest partial draft."""
+        self._finalizing = True
+        task = self._flush_task
+        if task is not None and task is not asyncio.current_task() and not task.done():
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+        await self.flush()
 
     async def flush(self) -> None:
         if self._draft_id is None or self._is_discarded:
@@ -329,9 +231,14 @@ class AssistantStreamDraft:
                 message = await msg_repo.get_by_id(self._draft_id)
                 if message is None:
                     return
+                content_json = self._content_json()
+                if self._reasoning_buffer:
+                    content_json["reasoning"] = self._reasoning_buffer
+                    self._json_cache = content_json
                 await msg_repo.update_content(
                     message,
                     content_text=self._buffer,
+                    content_json=content_json,
                 )
                 conv = await conv_repo.get_by_id(self._conversation_id)
                 if conv is not None:
@@ -348,7 +255,7 @@ class AssistantStreamDraft:
                 "active_tool": active_tool,
                 "images": cj.get("images") or [],
                 "image_asset_ids": cj.get("image_asset_ids") or [],
-                **self._subagent_persist_fields(),
+
             },
             turn_phase=TOOL_RUNNING,
             legacy_phase="tool",

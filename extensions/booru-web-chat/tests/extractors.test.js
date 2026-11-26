@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { JSDOM } from "jsdom";
@@ -9,15 +9,22 @@ import {
   extractRule34,
   extractTags,
   extractImageUrl,
+  extractImageCandidates,
   extractE621Image,
   extractRule34Image,
+  extractRule34ImageCandidates,
   extractDerpibooruImage,
+  extractCivitai,
+  extractCivitaiImageCandidates,
   isVideoUrl,
+  isLowResUrl,
 } from "../src/extractors/index.js";
 import { formatTags } from "../src/format.js";
+import { upgradeCivitaiOriginal } from "../src/extractors/civitai.js";
+import { upgradeDerpiSize } from "../src/extractors/images.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const refDir = join(__dirname, "..", "..", "..", "tag-copy", "ref");
+const refDir = join(__dirname, "fixtures");
 
 /** @param {string} filename */
 function refPath(filename) {
@@ -31,19 +38,8 @@ function loadRefWithUrl(filename, url) {
   return dom.window.document;
 }
 
-const hasE621Ref = existsSync(refPath("#3227190 - e621.html"));
-const hasRule34Ref = existsSync(
-  refPath(
-    "Rule 34 - animated arkihamatnight cum in pussy cum inside doggy style from behind holding hair holding tail prone bone rigid3d sfx sex from behind tagme that1lewddude vanilla flavor video xray _ 17715786 _.html"
-  )
-);
-const hasDerpiRef = existsSync(
-  refPath(
-    "#3832293 - safe, artist_oofycolorful, oc, oc only, pegasus, unicorn, semi-anthro, beret, bow, bracelet, clothes, dress, duo, eyebrows, eyebrows visible through hair, female, hair bow, hat, horn, jewelry, leg warmers, legwear, open m.html"
-  )
-);
 
-describe.skipIf(!hasE621Ref)("e621 tags", () => {
+describe("e621 tags", () => {
   it("extracts tags from #tag-list", () => {
     const doc = loadRefWithUrl("#3227190 - e621.html", "https://e621.net/posts/3227190");
     const tags = extractE621(doc);
@@ -58,7 +54,7 @@ describe.skipIf(!hasE621Ref)("e621 tags", () => {
   });
 });
 
-describe.skipIf(!hasE621Ref)("e621 image", () => {
+describe("e621 image", () => {
   it("prefers full og:image over sample #image", () => {
     const doc = loadRefWithUrl("#3227190 - e621.html", "https://e621.net/posts/3227190");
     const url = extractE621Image(doc);
@@ -73,16 +69,37 @@ describe.skipIf(!hasE621Ref)("e621 image", () => {
   });
 });
 
+describe("isLowResUrl", () => {
+  it("detects path and basename sample patterns", () => {
+    expect(isLowResUrl("https://wimg.rule34.xxx//samples/1/sample_abc.jpg")).toBe(true);
+    expect(isLowResUrl("https://wimg.rule34.xxx//images/1/sample_0584e05f.jpg")).toBe(true);
+    expect(isLowResUrl("https://cdn.example/preview/x.jpg")).toBe(true);
+    expect(isLowResUrl("https://cdn.example/thumbnails/x.jpg")).toBe(true);
+    expect(isLowResUrl("https://wimg.rule34.xxx//images/1/full.png")).toBe(false);
+  });
+});
+
 describe("rule34.xxx", () => {
-  it.skipIf(!hasRule34Ref)("extracts tags from #tag-sidebar", () => {
+  it("extracts tags from #tag-sidebar", () => {
     const doc = loadRefWithUrl(
-      "Rule 34 - animated arkihamatnight cum in pussy cum inside doggy style from behind holding hair holding tail prone bone rigid3d sfx sex from behind tagme that1lewddude vanilla flavor video xray _ 17715786 _.html",
-      "https://rule34.xxx/index.php?page=post&s=view&id=17715786"
+      "Rule 34.html",
+      "https://rule34.xxx/index.php?page=post&s=view&id=18785858"
     );
     const tags = extractRule34(doc);
-    expect(tags).toEqual(
-      expect.arrayContaining(["arkihamatnight", "animated", "tagme", "xray"])
+    expect(tags.length).toBeGreaterThan(5);
+    expect(tags).toEqual(expect.arrayContaining(["blush", "boobs", "bunny ears"]));
+  });
+
+  it("orders candidates og:image then #image", () => {
+    const doc = loadRefWithUrl(
+      "Rule 34.html",
+      "https://rule34.xxx/index.php?page=post&s=view&id=18785858"
     );
+    const candidates = extractRule34ImageCandidates(doc);
+    expect(candidates.length).toBeGreaterThanOrEqual(2);
+    expect(candidates[0]).toMatch(/\/images\/.*\.png/i);
+    expect(candidates[0]).toMatch(/wimg\.rule34\.xxx/);
+    expect(candidates.some((u) => /sample_/i.test(u))).toBe(true);
   });
 
   it("extracts #image src from post markup", () => {
@@ -93,6 +110,20 @@ describe("rule34.xxx", () => {
     const url = extractRule34Image(imageDoc);
     expect(url).toMatch(/^https:\/\/wimg\.rule34\.xxx\//);
     expect(extractImageUrl(imageDoc)).toBe(url);
+  });
+
+  it("prefers og:image full over sample #image", () => {
+    const doc = new JSDOM(
+      `<html><head>
+        <meta property="og:image" content="https://wimg.rule34.xxx//images/1/full.png?1">
+      </head><body>
+        <img id="image" src="https://wimg.rule34.xxx//samples/1/sample_abc.jpg">
+      </body></html>`,
+      { url: "https://rule34.xxx/index.php?page=post&s=view&id=1" }
+    ).window.document;
+    const candidates = extractRule34ImageCandidates(doc);
+    expect(candidates[0]).toBe("https://wimg.rule34.xxx//images/1/full.png?1");
+    expect(candidates[1]).toMatch(/sample_/);
   });
 
   it("uses video poster when #image is missing", () => {
@@ -140,6 +171,18 @@ describe("rule34.xxx", () => {
     ).window.document;
     expect(extractRule34Image(badImg)).toBeNull();
   });
+
+  it("filters video og:image", () => {
+    const doc = new JSDOM(
+      `<html><head>
+        <meta property="og:image" content="https://aws-mp4.rule34.xxx//images/1/clip.mp4">
+      </head><body>
+        <img id="image" src="https://wimg.rule34.xxx//samples/1/sample_x.jpg">
+      </body></html>`,
+      { url: "https://rule34.xxx/index.php?page=post&s=view&id=5" }
+    ).window.document;
+    expect(extractRule34Image(doc)).toMatch(/sample_x\.jpg/);
+  });
 });
 
 describe("isVideoUrl", () => {
@@ -151,39 +194,55 @@ describe("isVideoUrl", () => {
 });
 
 describe("derpibooru", () => {
-  it.skipIf(!hasDerpiRef)("extracts tags from hidden input or tag-list", () => {
-    const doc = loadRefWithUrl(
-      "#3832293 - safe, artist_oofycolorful, oc, oc only, pegasus, unicorn, semi-anthro, beret, bow, bracelet, clothes, dress, duo, eyebrows, eyebrows visible through hair, female, hair bow, hat, horn, jewelry, leg warmers, legwear, open m.html",
-      "https://derpibooru.org/images/3832293"
-    );
+  it("extracts tags from hidden input or tag-list", () => {
+    const doc = loadRefWithUrl("derpibooru.html", "https://derpibooru.org/images/3898214");
     const tags = extractDerpibooru(doc);
-    expect(tags.length).toBeGreaterThan(20);
-    expect(tags).toContain("safe");
-    expect(tags).toContain("artist:oofycolorful");
+    expect(tags.length).toBeGreaterThan(10);
+    expect(tags.some((t) => /abstract background|anthro|artist:/i.test(t))).toBe(true);
   });
 
-  it("upgrades medium image URL to full when needed", () => {
+  it("ref candidates use /large. not /full.", () => {
+    const doc = loadRefWithUrl("derpibooru.html", "https://derpibooru.org/images/3898214");
+    const candidates = extractImageCandidates(doc);
+    expect(candidates.length).toBeGreaterThan(0);
+    expect(candidates[0]).toMatch(/\/large\./i);
+    expect(candidates[0]).not.toMatch(/\/full\./i);
+    expect(candidates[0]).toMatch(/derpicdn\.net/);
+  });
+
+  it("upgrades medium image URL to large when needed", () => {
     const docWithImage = new JSDOM(
       '<html><body><picture><img id="image-display" src="https://derpicdn.net/img/2026/6/28/3844783/medium.jpg"></picture></body></html>',
       { url: "https://derpibooru.org/images/3844783" }
     ).window.document;
     expect(extractDerpibooruImage(docWithImage)).toBe(
-      "https://derpicdn.net/img/2026/6/28/3844783/full.jpg"
+      "https://derpicdn.net/img/2026/6/28/3844783/large.jpg"
     );
   });
 
-  it.skipIf(!hasDerpiRef)("uses site-specific extractor via extractTags", () => {
-    const doc = loadRefWithUrl(
-      "#3832293 - safe, artist_oofycolorful, oc, oc only, pegasus, unicorn, semi-anthro, beret, bow, bracelet, clothes, dress, duo, eyebrows, eyebrows visible through hair, female, hair bow, hat, horn, jewelry, leg warmers, legwear, open m.html",
-      "https://derpibooru.org/images/3832293"
+  it("does not change already-large URLs", () => {
+    expect(upgradeDerpiSize("https://derpicdn.net/img/1/2/3/large.png")).toBe(
+      "https://derpicdn.net/img/1/2/3/large.png"
     );
-    expect(extractTags(doc)).toContain("safe");
+    expect(upgradeDerpiSize("https://derpicdn.net/img/1/2/3/full.png")).toBe(
+      "https://derpicdn.net/img/1/2/3/full.png"
+    );
+  });
+
+  it("uses site-specific extractor via extractTags", () => {
+    const doc = loadRefWithUrl("derpibooru.html", "https://derpibooru.org/images/3898214");
+    expect(extractTags(doc).length).toBeGreaterThan(5);
   });
 });
 
 describe("formatTags", () => {
   it("deduplicates and sorts", () => {
     expect(formatTags(["pony", "safe", "solo", "pony", "mlp"])).toBe("mlp, pony, safe, solo");
+  });
+
+  it("preserves a single civitai prompt block without reordering internals via split", () => {
+    const block = "masterpiece, 1girl\nNegative prompt: lowres";
+    expect(formatTags([block])).toBe(block);
   });
 });
 
@@ -196,14 +255,21 @@ describe("tantabus.ai", () => {
     expect(extractTags(doc)).toEqual(["explicit", "creator:eryth", "pinkie pie"]);
   });
 
-  it("upgrades medium image URL to full", () => {
+  it("upgrades medium image URL to large", () => {
     const doc = new JSDOM(
       '<html><body><picture><img id="image-display" src="https://tantabuscdn.net/img/2026/6/28/83727/medium.jpg" class="image-scaled"></picture></body></html>',
       { url: "https://tantabus.ai/images/83727" }
     ).window.document;
     expect(extractImageUrl(doc)).toBe(
-      "https://tantabuscdn.net/img/2026/6/28/83727/full.jpg"
+      "https://tantabuscdn.net/img/2026/6/28/83727/large.jpg"
     );
+  });
+
+  it("ref keeps large CDN URL", () => {
+    const doc = loadRefWithUrl("tantabus.ai.html", "https://tantabus.ai/images/92541");
+    const candidates = extractImageCandidates(doc);
+    expect(candidates[0]).toMatch(/tantabuscdn\.net.*\/large\./i);
+    expect(candidates[0]).not.toMatch(/\/full\./i);
   });
 });
 
@@ -244,5 +310,52 @@ describe("reddit.com", () => {
       { url: "https://www.reddit.com/r/test/comments/abc123/test/" }
     ).window.document;
     expect(extractImageUrl(doc)).toBe("https://i.redd.it/abc123.jpeg");
+  });
+
+  it("Reddit-2 ref resolves i.redd.it via content-href", () => {
+    const doc = loadRefWithUrl(
+      "Reddit-2.html",
+      "https://www.reddit.com/r/falloutequestria/comments/1whwsd2/how_mature_of_her/"
+    );
+    expect(extractImageUrl(doc)).toBe("https://i.redd.it/dwqt9xe0tvph1.jpeg");
+  });
+});
+
+describe("civitai", () => {
+  it("upgrades width= to original=true", () => {
+    expect(
+      upgradeCivitaiOriginal(
+        "https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA/7d87ee26-4b01-4e0e-b999-3f28dff1e926/width=450/7d87ee26-4b01-4e0e-b999-3f28dff1e926.jpeg"
+      )
+    ).toBe(
+      "https://image.civitai.com/xG1nkqKTMzGDvpLrqFT7WA/7d87ee26-4b01-4e0e-b999-3f28dff1e926/original=true/7d87ee26-4b01-4e0e-b999-3f28dff1e926.jpeg"
+    );
+  });
+
+  it("extracts prompt + negative from __NEXT_DATA__", () => {
+    const doc = loadRefWithUrl("civitai.red.html", "https://civitai.red/images/106846793");
+    const tags = extractCivitai(doc);
+    expect(tags).toHaveLength(1);
+    expect(tags[0]).toMatch(/masterpiece/i);
+    expect(tags[0]).toMatch(/\nNegative prompt:/);
+    expect(tags[0]).toMatch(/lowres|worst quality/i);
+    const formatted = formatTags(tags);
+    expect(formatted).toBe(tags[0]);
+  });
+
+  it("image candidates prefer original=true and skip api/og", () => {
+    const doc = loadRefWithUrl("civitai.red.html", "https://civitai.red/images/106846793");
+    const candidates = extractCivitaiImageCandidates(doc);
+    expect(candidates.length).toBeGreaterThan(0);
+    expect(candidates[0]).toMatch(/image\.civitai\.com/);
+    expect(candidates[0]).toMatch(/\/original=true\//);
+    expect(candidates.every((u) => !/\/api\/og/i.test(u))).toBe(true);
+    expect(candidates.some((u) => /\/width=450\//.test(u))).toBe(true);
+  });
+
+  it("extractTags routes civitai host", () => {
+    const doc = loadRefWithUrl("civitai.red.html", "https://civitai.com/images/106846793");
+    const tags = extractTags(doc);
+    expect(tags[0]).toMatch(/Negative prompt:/);
   });
 });

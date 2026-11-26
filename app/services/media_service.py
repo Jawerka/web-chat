@@ -8,8 +8,9 @@ import asyncio
 import logging
 import re
 import uuid
+from os import stat_result
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,21 +18,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.db.models import GalleryKind, MediaAsset
 from app.db.repositories import MediaAssetRepository
-from app.services.gallery_owner import assert_gallery_media_access
-from app.services.media_registry import MediaRegistry
-from app.services.request_user import RequestUser
-from urllib.parse import unquote
-
 from app.integrations.media_utils import (
     GENERATED_ROOT,
     asset_media_url,
     asset_preview_url,
     asset_thumb_url,
     is_image_mime,
-    prepare_image_for_llm_vision,
     make_asset_preview_bytes,
     make_asset_thumb_bytes,
     parse_asset_id_from_url,
+    prepare_image_for_llm_vision,
     resolve_generated_file,
     resolve_upload_file,
     safe_filename,
@@ -39,6 +35,10 @@ from app.integrations.media_utils import (
     sniff_image_mime,
 )
 from app.public_url import is_trusted_media_url, strip_public_base
+from app.services.committed_media_cleanup import defer_generated_file_cleanup
+from app.services.gallery_owner import assert_gallery_media_access
+from app.services.media_registry import MediaRegistry
+from app.services.request_user import RequestUser
 
 logger = logging.getLogger(__name__)
 
@@ -327,6 +327,25 @@ class MediaService:
             trusted_internal=trusted_internal,
         )
 
+    async def _asset_metadata_for_media_read(
+        self,
+        asset_id: uuid.UUID,
+        *,
+        request_user: RequestUser | None = None,
+        trusted_internal: bool = False,
+    ):
+        """Authorize by metadata without materializing the image's BLOB columns."""
+        metadata = await self._repo.get_media_read_metadata(asset_id)
+        if metadata is None:
+            return None
+        await assert_gallery_media_access(
+            self._session,
+            metadata,
+            request_user,
+            trusted_internal=trusted_internal,
+        )
+        return metadata
+
     async def get_llm_bytes(
         self,
         asset_id: uuid.UUID,
@@ -334,21 +353,16 @@ class MediaService:
         request_user: RequestUser | None = None,
         trusted_internal: bool = False,
     ) -> tuple[bytes, str] | None:
-        """Байты для vision API: сначала llm_data без data BLOB; иначе сжатие (P4.3)."""
+        """Read vision cache after metadata-only authorization; load original on miss."""
         try:
-            asset = await self._asset_for_media_read(
+            metadata = await self._asset_metadata_for_media_read(
                 asset_id,
                 request_user=request_user,
                 trusted_internal=trusted_internal,
             )
         except PermissionError:
             raise
-        if asset is None:
-            return None
-
-        try:
-            data = await self._plaintext_for_asset(asset)
-        except ValueError:
+        if metadata is None:
             return None
 
         cached = await self._repo.get_cached_llm_data(asset_id)
@@ -358,7 +372,7 @@ class MediaService:
                 prepared = await asyncio.to_thread(
                     prepare_image_for_llm_vision,
                     cached_data,
-                    cached_mime or asset.mime_type,
+                    cached_mime,
                 )
                 out_data, _out_mime = prepared
                 if out_data != cached_data:
@@ -372,14 +386,22 @@ class MediaService:
                 )
                 await self._repo.clear_llm_data(asset_id)
 
+        # The full row (including encrypted source bytes) is loaded only after ACL.
+        asset = await self._repo.get_by_id(asset_id)
+        if asset is None:
+            return None
+        try:
+            data = await self._plaintext_for_asset(asset)
+        except ValueError:
+            return None
+
         prepared = await asyncio.to_thread(
             prepare_image_for_llm_vision,
             data,
             asset.mime_type,
         )
         out_data, _out_mime = prepared
-        if cached is None or cached[0] != out_data:
-            await self._repo.set_llm_data(asset_id, out_data)
+        await self._repo.set_llm_data(asset_id, out_data)
         return prepared
 
     async def normalize_image_url(
@@ -480,7 +502,7 @@ class MediaService:
         asset_ids: list[uuid.UUID] = []
         seen_files: set[str] = set()
         pending: list[tuple[bytes, str, uuid.UUID | None, str | None]] = []
-        pending_meta: list[tuple[str, Path]] = []
+        pending_meta: list[tuple[str, Path, stat_result]] = []
 
         for match in _GENERATED_URL_RE.finditer(tool_output):
             filename = _generated_filename_from_url(match.group(1))
@@ -491,12 +513,13 @@ class MediaService:
             if not path.is_file():
                 continue
             try:
+                source_stat = path.stat()
                 data = path.read_bytes()
             except OSError as exc:
                 logger.warning("ingest SD file %s: %s", filename, exc)
                 continue
             pending.append((data, _guess_mime(filename), conversation_id, filename))
-            pending_meta.append((filename, path))
+            pending_meta.append((filename, path, source_stat))
 
         if pending:
             owner_user_id: uuid.UUID | None = None
@@ -528,19 +551,22 @@ class MediaService:
                     exc_info=True,
                 )
                 raise
-            for reg, (filename, path) in zip(registered, pending_meta, strict=True):
+            for reg, (filename, path, source_stat) in zip(registered, pending_meta, strict=True):
                 new_url = reg.url
                 urls.append(new_url)
                 asset_ids.append(reg.id)
                 for old in _generated_url_variants(filename):
                     url_map[old] = new_url
-                try:
-                    path.unlink(missing_ok=True)
-                    stem = Path(filename).stem
-                    for ext in (".webp", ".jpg"):
-                        (GENERATED_ROOT / "thumbs" / f"{stem}{ext}").unlink(missing_ok=True)
-                except OSError:
-                    pass
+                defer_generated_file_cleanup(
+
+                    self._session, path, source_stat,
+
+                    [GENERATED_ROOT / "thumbs" / f"{Path(filename).stem}{ext}"
+
+                     for ext in (".webp", ".jpg")],
+
+                )
+
                 logger.info(
                     "Изображение в БД: %s → %s",
                     filename,
@@ -745,9 +771,8 @@ def _safe_uuid(value: str) -> uuid.UUID | None:
 
 def _generated_url_variants(filename: str) -> list[str]:
     """Все варианты URL для одного generated-файла (для замены в тексте)."""
-    from app.public_url import all_public_base_urls
-
     from app.integrations.media_utils import generated_media_url
+    from app.public_url import all_public_base_urls
 
     path = generated_media_url(filename)
     safe = safe_generated_filename(filename) or safe_filename(filename)

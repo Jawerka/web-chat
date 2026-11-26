@@ -147,3 +147,88 @@ def test_register_integration_urls_allows_any_host_without_auth(
     invalidate_trusted_internal_cache()
     register_integration_urls("http://evil.example.com:8989/v1", None)
     assert "evil.example.com" in ti._dynamic_hosts
+
+
+@pytest.mark.asyncio
+async def test_tab_cleanup_keeps_import_pending_attachment(
+    repo_conv_title: str,
+) -> None:
+    """Очистка tab-черновика не удаляет импортное вложение без draft_id."""
+    from app.db import session as db_session
+    from app.db.repositories import AttachmentRepository, ConversationRepository, PresetRepository
+
+    async with db_session.async_session_factory() as session:
+        preset = await PresetRepository(session).get_default()
+        conv = await ConversationRepository(session).create(
+            title=repo_conv_title, preset_id=preset.id,
+        )
+        repo = AttachmentRepository(session)
+        imported = await repo.create(
+            attachment_id=uuid.uuid4(), original_name="import.png", mime_type="image/png",
+            size_bytes=1, storage_path="", conversation_id=conv.id,
+        )
+        tab_owned = await repo.create(
+            attachment_id=uuid.uuid4(), original_name="tab.txt", mime_type="text/plain",
+            size_bytes=1, storage_path="tab.txt", conversation_id=conv.id, draft_id="tab-a",
+        )
+        await repo.delete_pending_for_conversation(conv.id, draft_id="tab-a")
+        assert await repo.get_by_id(imported.id) is not None
+        assert await repo.get_by_id(tab_owned.id) is None
+        await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_attachment_claim_rejects_another_draft_and_scoped_cleanup(
+    repo_conv_title: str,
+) -> None:
+    from app.db import session as db_session
+    from app.db.models import MessageRole
+    from app.db.repositories import (
+        AttachmentRepository,
+        ConversationRepository,
+        MessageRepository,
+        PresetRepository,
+    )
+
+    async with db_session.async_session_factory() as session:
+        preset = await PresetRepository(session).get_default()
+        conv = await ConversationRepository(session).create(
+            title=repo_conv_title, preset_id=preset.id,
+        )
+        att_repo = AttachmentRepository(session)
+        owned = await att_repo.create(
+            attachment_id=uuid.uuid4(), original_name="owned.txt", mime_type="text/plain",
+            size_bytes=1, storage_path="owned", conversation_id=conv.id, draft_id="tab-a",
+        )
+        other = await att_repo.create(
+            attachment_id=uuid.uuid4(), original_name="other.txt", mime_type="text/plain",
+            size_bytes=1, storage_path="other", conversation_id=conv.id, draft_id="tab-b",
+        )
+        legacy = await att_repo.create(
+            attachment_id=uuid.uuid4(), original_name="legacy.txt", mime_type="text/plain",
+            size_bytes=1, storage_path="legacy", conversation_id=conv.id,
+        )
+        user = await MessageRepository(session).create(
+            conversation_id=conv.id, role=MessageRole.USER, content_text="send",
+            client_message_id=uuid.uuid4(),
+        )
+        with pytest.raises(ValueError, match="другому черновику"):
+            await att_repo.link_to_message(
+                [other.id], message_id=user.id, conversation_id=conv.id, draft_id="tab-a",
+            )
+        await att_repo.link_to_message(
+            [owned.id], message_id=user.id, conversation_id=conv.id, draft_id="tab-a",
+        )
+        await att_repo.delete_pending_for_conversation(conv.id)
+        assert await att_repo.get_by_id(legacy.id) is None
+        assert await att_repo.get_by_id(other.id) is not None
+        await att_repo.delete_pending_for_conversation(conv.id, draft_id="tab-b")
+        remaining = await att_repo.list_pending_for_conversation(conv.id)
+        assert [item.id for item in remaining] == []
+        assert await att_repo.get_by_id(owned.id) is not None
+        assert await att_repo.get_by_id(other.id) is None
+        found = await MessageRepository(session).get_by_client_message_id(
+            conv.id, user.client_message_id,
+        )
+        assert found is not None and found.id == user.id
+        await session.commit()

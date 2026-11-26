@@ -2,17 +2,16 @@
 
 from __future__ import annotations
 
-import uuid
 from unittest.mock import AsyncMock
 
 import pytest
 
-from app.db.models import Message, MessageRole
-from app.db.repositories import ConversationRepository, MessageRepository, PresetRepository
 from app.db import session as db_session
+from app.db.models import MessageRole
+from app.db.repositories import ConversationRepository, MessageRepository, PresetRepository
 from app.db.session import dispose_database, init_db
-from tests.safety import assert_not_using_production_database, safe_configure_database
 from app.services.agent_orchestrator import AgentOrchestrator
+from tests.safety import assert_not_using_production_database, safe_configure_database
 
 
 @pytest.mark.asyncio

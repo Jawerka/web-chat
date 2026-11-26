@@ -9,12 +9,11 @@ from typing import Any
 
 from app.config import settings
 from app.diag_logging import log_event
-from app.integrations.llm_client import LLMClient
+from app.integrations.llm_client import LLMClient, LLMError
 from app.integrations.tool_executor import ToolExecutor, ToolResult
 from app.services.agent import message_persister as mp
 from app.services.agent.types import AgentTurnResult
 from app.services.img2img_tool_coalesce import COALESCED_TOOL_NOTE, group_tool_call_batches
-from app.services.message_builder import canonical_stored_image_urls
 from app.services.turn_context import TurnContext
 from app.services.turn_db import open_turn_session
 from app.services.turn_exceptions import ToolAntiLoopExceeded, TurnCancelled
@@ -22,9 +21,7 @@ from app.services.user_progress import is_sd_tool
 
 logger = logging.getLogger(__name__)
 
-# Process-wide: one SD generate at a time. Nested spawn MUST acquire this
-# same object (SubagentRunner._execute_worker_tools) — a second Semaphore(1)
-# would bypass FR-018 / T027.
+# Process-wide: one SD generate at a time.
 _SD_TOOL_SEMAPHORE = asyncio.Semaphore(1)
 
 ANTI_LOOP_SKIP_MSG = "Вызов инструмента пропущен: лимит повторов в этом ходе."
@@ -40,6 +37,8 @@ def collect_tool_images(
     media_url_rewrites: dict[str, str],
 ) -> None:
     """Добавить URL/asset id из результата инструмента."""
+    from app.services.message_builder import canonical_stored_image_urls
+
     if result.image_asset_ids:
         for aid in result.image_asset_ids:
             if aid not in all_image_asset_ids:
@@ -64,6 +63,8 @@ async def execute_single_tool_call(
     round_idx: int,
 ) -> tuple[dict[str, Any], str, ToolResult]:
     """Один tool_call; SD-tools сериализуются через _SD_TOOL_SEMAPHORE."""
+    if not getattr(turn_executor, "is_tool_allowed", lambda _name: True)(name):
+        return tc, name, turn_executor.tool_not_allowed_result(name)
     stream_draft = ctx.stream_draft
     assert stream_draft is not None
     await stream_draft.set_active_tool(name)
@@ -106,10 +107,6 @@ async def apply_tool_result_to_ctx(
     stream_draft = ctx.stream_draft
     assert stream_draft is not None
     result_content = result.content
-    if ctx.subagent_depth == 0:
-        from app.services.agent.subagent.folding import cap_coordinator_tool_result
-
-        result_content = cap_coordinator_tool_result(result_content)
     collect_tool_images(
         result,
         ctx.all_image_urls,
@@ -122,6 +119,8 @@ async def apply_tool_result_to_ctx(
         result.image_asset_ids,
     )
     if not result.images_streamed:
+        from app.services.message_builder import canonical_stored_image_urls
+
         for url in canonical_stored_image_urls(
             result.image_urls,
             result.image_asset_ids,
@@ -170,10 +169,8 @@ def _collect_web_sources_into_ctx(
 ) -> None:
     import json
 
-    from app.services.agent.subagent.folding import (
+    from app.services.agent.tool_result_helpers import (
         merge_web_sources,
-        web_sources_from_fetch_payload,
-        web_sources_from_fold_artifacts,
         web_sources_from_search_payload,
     )
 
@@ -184,13 +181,6 @@ def _collect_web_sources_into_ctx(
         payload = None
     if name == "web_search" and isinstance(payload, dict):
         new_items = web_sources_from_search_payload(payload)
-    elif name == "fetch_url" and isinstance(payload, dict):
-        new_items = web_sources_from_fetch_payload(payload)
-    elif name == "spawn_subagent" and isinstance(payload, dict):
-        arts = payload.get("artifacts")
-        new_items = web_sources_from_fold_artifacts(
-            arts if isinstance(arts, list) else None
-        )
     if not new_items:
         return
     ctx.web_sources = merge_web_sources(ctx.web_sources, new_items)
@@ -238,6 +228,11 @@ async def complete_turn_after_anti_loop(
         user_message = await msg_repo.get_by_id(ctx.user_message_id)
         if conversation is None or user_message is None:
             return None
+        if ctx.is_regenerate:
+            await msg_repo.delete_after(
+                ctx.conversation_id,
+                after_created_at=user_message.created_at,
+            )
         partial = await mp.complete_after_tool_limit(
             session,
             msg_repo=msg_repo,
@@ -258,7 +253,6 @@ async def complete_turn_after_anti_loop(
             web_sources=ctx.web_sources,
             reasoning=reasoning,
         )
-        await session.commit()
     return partial
 
 
@@ -282,26 +276,36 @@ async def run_completion_tool_calls(
     parsed: list[tuple[dict[str, Any], str, dict[str, Any]]] = []
     for tc in completion.tool_calls:
         fn = tc["function"]
-        parsed.append(
-            (
-                tc,
-                fn["name"],
-                llm_client.parse_tool_arguments(fn["arguments"]),
+        try:
+            args = llm_client.parse_tool_arguments(fn["arguments"])
+        except LLMError as exc:
+            await apply_tool_result_to_ctx(
+                ctx=ctx, tc=tc, name=fn["name"],
+                result=ToolExecutor.invalid_tool_arguments_result(fn["name"], str(exc)),
             )
-        )
+            continue
+        parsed.append((tc, fn["name"], args))
     batches = group_tool_call_batches(parsed)
     pending = []
+    execution_args_by_id: dict[str, dict[str, Any]] = {}
+    image_reservations: dict[str, int] = {}
+    finish_after_pending = False
+    finish_overflow_note: str | None = None
 
     for batch in batches:
         tc, name, _args = batch.primary
         exec_args = batch.execution_args()
 
         try:
-            ctx.tool_state.before_tool(
+            reserved_count = ctx.tool_state.before_tool(
                 name,
                 exec_args,
                 cancel_event=ctx.cancel_event,
             )
+            primary_id = batch.primary[0]["id"]
+            execution_args_by_id[primary_id] = exec_args
+            if name == "generate_image" and reserved_count is not None:
+                image_reservations[primary_id] = reserved_count
         except ToolAntiLoopExceeded as exc:
             log_event(
                 logger,
@@ -311,13 +315,19 @@ async def run_completion_tool_calls(
                 tool=name,
                 kind=exc.kind,
             )
+            skip_msg = (
+                f"Вызов {name} не запускался: {exc}. Не повторяй его; сообщи "
+                "пользователю о частичном результате."
+                if exc.kind == "image_budget"
+                else ANTI_LOOP_SKIP_MSG
+            )
             for sibling_tc, sibling_name, _ in batch.entries:
                 await stream_draft.set_active_tool(sibling_name)
                 await ctx.emit(
                     "tool_done",
                     {
                         "name": sibling_name,
-                        "summary": ANTI_LOOP_SKIP_MSG[:200],
+                        "summary": skip_msg[:200],
                         "skipped": True,
                         "kind": exc.kind,
                     },
@@ -326,30 +336,24 @@ async def run_completion_tool_calls(
                     {
                         "role": "tool",
                         "tool_call_id": sibling_tc["id"],
-                        "content": ANTI_LOOP_SKIP_MSG,
+                        "content": skip_msg,
                     }
                 )
             if exc.kind == "duplicate":
                 ctx.consecutive_tool_skips += 1
-            should_finish = exc.kind == "max_same" or (
+            should_finish = exc.kind in ("max_same", "image_budget") or (
                 exc.kind == "duplicate"
                 and ctx.consecutive_tool_skips
                 >= settings.max_consecutive_tool_skips
                 and bool(ctx.all_image_urls)
             )
             if should_finish:
-                overflow = (
+                finish_after_pending = True
+                finish_overflow_note = (
                     ANTI_LOOP_EARLY_DONE_NOTE
                     if exc.kind == "duplicate"
                     else None
                 )
-                partial = await finish_anti_loop(
-                    ctx=ctx,
-                    reasoning=reasoning,
-                    overflow_note=overflow,
-                )
-                if partial is not None:
-                    return partial
                 break
             continue
 
@@ -362,7 +366,7 @@ async def run_completion_tool_calls(
                     ctx=ctx,
                     tc=batch.primary[0],
                     name=batch.name,
-                    args=batch.execution_args(),
+                    args=execution_args_by_id[batch.primary[0]["id"]],
                     turn_executor=turn_executor,
                     round_idx=round_idx,
                 )
@@ -372,6 +376,11 @@ async def run_completion_tool_calls(
         ctx.consecutive_tool_skips = 0
         for batch, (_tc, name, result) in zip(pending, executed, strict=True):
             primary_tc = batch.primary[0]
+            if name == "generate_image":
+                ctx.tool_state.settle_generate_image(
+                    image_reservations.pop(primary_tc["id"], 0),
+                    len(set(result.image_urls)),
+                )
             await apply_tool_result_to_ctx(
                 ctx=ctx,
                 tc=primary_tc,
@@ -385,4 +394,13 @@ async def run_completion_tool_calls(
                     name=sibling_name,
                     result=result,
                 )
+    if finish_after_pending:
+        image_note = ctx.tool_state.image_budget_note()
+        notes = [finish_overflow_note, image_note]
+        overflow_note = "\n\n".join(note for note in notes if note)
+        return await finish_anti_loop(
+            ctx=ctx,
+            reasoning=reasoning,
+            overflow_note=overflow_note or None,
+        )
     return None

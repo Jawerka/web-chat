@@ -7,7 +7,7 @@ from httpx import AsyncClient
 
 from app.db.models import PromptMacro, PromptMacroCategory
 from app.integrations.embedding_client import cosine_similarity
-from app.services.macro_search_service import _keyword_score, search_macros
+from app.services.macro_search_service import _keyword_score
 from app.services.prompt_macro_service import parse_macro_context_mode
 
 

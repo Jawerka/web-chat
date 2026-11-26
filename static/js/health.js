@@ -315,6 +315,13 @@ class HealthDashboard {
     if (data.llm_model_configured) {
       this.$.summaryGens.textContent += ` · LLM: ${data.llm_model_configured}`;
     }
+    const queue = data.job_queue;
+    if (queue && typeof queue.live_workers === 'number') {
+      this.$.summaryGens.textContent +=
+        ` · Очередь: обработчиков ${queue.live_workers}/${queue.configured_workers}` +
+        ` · занято ${queue.busy_workers} · ожидают ${queue.pending}` +
+        ` · старейшая в очереди: ${Number(queue.oldest_wait_sec || 0).toFixed(1)} с`;
+    }
     renderServices(this.$.servicesGrid, data.services || []);
     drawChart(this.$.chart, this._lastHistory);
   }

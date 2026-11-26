@@ -25,18 +25,10 @@ def _no_live_sd_detect() -> Iterator[None]:
         yield
 
 
-@pytest.mark.parametrize("slug", sorted(PRESET_TOOL_NAMES))
-def test_every_preset_includes_spawn_subagent(slug: str) -> None:
-    assert "spawn_subagent" in PRESET_TOOL_NAMES[slug]
-    names = {t["function"]["name"] for t in tools_for_preset_slug(slug)}
-    assert "spawn_subagent" in names
-
-
 def test_image_gen_preset_excludes_img2img() -> None:
     names = {t["function"]["name"] for t in tools_for_preset_slug("image_gen")}
     assert "generate_image" in names
     assert "img2img" not in names
-    assert "spawn_subagent" in names
 
 
 def test_img2img_preset_excludes_generate_image() -> None:
@@ -44,7 +36,6 @@ def test_img2img_preset_excludes_generate_image() -> None:
     assert "img2img" in names
     assert "generate_image" not in names
     assert "get_gallery" not in names
-    assert "spawn_subagent" in names
 
 
 def test_default_preset_file_tools_without_sd() -> None:
@@ -52,8 +43,6 @@ def test_default_preset_file_tools_without_sd() -> None:
     assert "extract_text" in names
     assert "get_gallery" in names
     assert "web_search" in names
-    assert "spawn_subagent" in names
-    assert "fetch_url" not in names
     assert "generate_image" not in names
     assert "img2img" not in names
     assert "upscale_images" not in names
@@ -66,19 +55,12 @@ def test_image_presets_exclude_web_search() -> None:
         assert "web_search" not in PRESET_TOOL_NAMES[slug]
 
 
-def test_document_analysis_preset_includes_spawn_subagent() -> None:
-    names = {t["function"]["name"] for t in tools_for_preset_slug("document_analysis")}
-    assert "extract_text" in names
-    assert "spawn_subagent" in names
-    assert "generate_image" not in names
-    assert "img2img" not in names
 
 
 def test_unknown_slug_gets_all_tools() -> None:
     names = {t["function"]["name"] for t in tools_for_preset_slug(None)}
     assert "generate_image" in names
     assert "extract_text" in names
-    assert "spawn_subagent" in names
 
 
 def test_img2img_schema_omits_hardcoded_euler() -> None:
@@ -114,3 +96,9 @@ def test_img2img_preset_gets_recipe_defaults() -> None:
     assert props["negative_prompt"]["default"] == "neg"
     global_img = next(t for t in TOOL_DEFINITIONS if t["function"]["name"] == "img2img")
     assert "default" not in global_img["function"]["parameters"]["properties"]["steps"]
+
+
+@pytest.mark.parametrize("slug", sorted(PRESET_TOOL_NAMES))
+def test_presets_exclude_removed_delegation_tools(slug):
+    names = {t["function"]["name"] for t in tools_for_preset_slug(slug)}
+    assert not names.intersection({"spawn_subagent", "fetch_url"})

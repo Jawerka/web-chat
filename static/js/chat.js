@@ -58,12 +58,11 @@ class ChatApp {
     this._generationResumeActive = false;
     this._generationSyncEpoch = 0;
     this._awaitingGenerationAck = false;
-    this._pendingSendAttempt = null;
+    this._pendingSendAttempt = WebChatSend.restorePendingSend();
     this._turnSettling = false;
     this._generationWatchRunning = false;
     this._generationHadImages = false;
     this._generationNotifyPending = false;
-    this._activeSubagents = new Map();
     this._wsOfflineBannerShown = false;
     this._wsReconnecting = false;
     this._uiState = CHAT_UI_STATE.READY;
@@ -193,6 +192,7 @@ class ChatApp {
       themeToggleLabel: document.getElementById('theme-toggle-label'),
       llmBaseUrlInput: document.getElementById('llm-base-url-input'),
       llmModelInput: document.getElementById('llm-model-input'),
+      llmModelWarning: document.getElementById('llm-model-warning'),
       sdWebuiUrlInput: document.getElementById('sd-webui-url-input'),
       sdModelSelect: document.getElementById('sd-model-select'),
       sdModelRefreshBtn: document.getElementById('sd-model-refresh-btn'),
@@ -500,172 +500,43 @@ class ChatApp {
   }
 
   _isMobileLayout() {
-    return window.matchMedia('(max-width: 768px)').matches;
+    return WebChatSidebar._isMobileLayout(this);
   }
 
   _sidebarSwipeBlocked() {
-    if (!this._isMobileLayout()) return true;
-    if (!this.$.settingsPanel?.classList.contains('hidden')) return true;
-    if (!this.$.logsPanel?.classList.contains('hidden')) return true;
-    if (!this.$.lightbox?.classList.contains('hidden')) return true;
-    return false;
+    return WebChatSidebar._sidebarSwipeBlocked(this);
   }
 
   _sidebarIsOpen() {
-    return this.$.convSidebar?.classList.contains('open') ?? false;
+    return WebChatSidebar._sidebarIsOpen(this);
   }
 
   _getSidebarSheetWidth() {
-    const sheet = this.$.convSidebarSheet;
-    if (!sheet) return 280;
-    return sheet.getBoundingClientRect().width || 280;
+    return WebChatSidebar._getSidebarSheetWidth(this);
   }
 
   _resetSidebarDragStyles() {
-    const sheet = this.$.convSidebarSheet;
-    if (sheet) {
-      sheet.style.removeProperty('transform');
-      sheet.style.removeProperty('transition');
-    }
-    this.$.backdrop?.style.removeProperty('opacity');
-    this.$.backdrop?.style.removeProperty('transition');
-    this.$.backdrop?.classList.remove('is-dragging');
-    this.$.convSidebar?.classList.remove('is-dragging');
-    this._sidebarSwipe = null;
+    return WebChatSidebar._resetSidebarDragStyles(this);
   }
 
   _setSidebarDragOffset(px) {
-    const sheet = this.$.convSidebarSheet;
-    if (!sheet) return;
-    const width = this._getSidebarSheetWidth();
-    const clamped = Math.max(-width, Math.min(0, px));
-    sheet.style.transform = `translateX(${clamped}px)`;
-    const progress = (width + clamped) / width;
-    if (this.$.backdrop) {
-      this.$.backdrop.classList.remove('hidden');
-      this.$.backdrop.style.opacity = String(progress * 0.45);
-    }
+    return WebChatSidebar._setSidebarDragOffset(this, px);
   }
 
   _snapSidebarDrag(open) {
-    const sheet = this.$.convSidebarSheet;
-    if (!sheet) return;
-    sheet.style.transition = 'transform 0.28s cubic-bezier(0.4, 0, 0.2, 1)';
-    sheet.style.transform = open ? 'translateX(0)' : `translateX(-${this._getSidebarSheetWidth()}px)`;
-    if (this.$.backdrop) {
-      this.$.backdrop.style.transition = 'opacity 0.28s cubic-bezier(0.4, 0, 0.2, 1)';
-      this.$.backdrop.style.opacity = open ? '0.45' : '0';
-    }
-    const onEnd = () => {
-      sheet.removeEventListener('transitionend', onEnd);
-      this._resetSidebarDragStyles();
-      if (open) this.openSidebar();
-      else this.closeSidebar();
-    };
-    sheet.addEventListener('transitionend', onEnd);
-    setTimeout(onEnd, 320);
+    return WebChatSidebar._snapSidebarDrag(this, open);
   }
 
   _bindSidebarSwipeGestures() {
-    const OPEN_ZONE_RATIO = 0.42;
-    const MIN_DRAG_PX = 12;
-    const COMMIT_RATIO = 0.32;
-
-    const onTouchStart = (e) => {
-      if (this._sidebarSwipeBlocked() || e.touches.length !== 1) return;
-      const t = e.touches[0];
-      const target = e.target;
-      if (target.closest('.conv-sidebar-sheet') && this._sidebarIsOpen()) {
-        if (target.closest('input, textarea, select, button, a, .conv-item-delete')) return;
-      }
-      const open = this._sidebarIsOpen();
-      let mode = null;
-      if (!open && t.clientX <= window.innerWidth * OPEN_ZONE_RATIO) {
-        mode = 'open';
-      } else if (open) {
-        mode = 'close';
-      }
-      if (!mode) return;
-      this._sidebarSwipe = {
-        mode,
-        startX: t.clientX,
-        startY: t.clientY,
-        dragging: false,
-        width: this._getSidebarSheetWidth(),
-      };
-    };
-
-    const onTouchMove = (e) => {
-      const s = this._sidebarSwipe;
-      if (!s || e.touches.length !== 1) return;
-      const dx = e.touches[0].clientX - s.startX;
-      const dy = e.touches[0].clientY - s.startY;
-      if (!s.dragging) {
-        if (Math.abs(dx) < MIN_DRAG_PX || Math.abs(dx) < Math.abs(dy) * 1.15) return;
-        if (s.mode === 'open' && dx <= 0) return;
-        if (s.mode === 'close' && dx >= 0) return;
-        s.dragging = true;
-        this.$.convSidebar?.classList.add('is-dragging');
-        this.$.backdrop?.classList.add('is-dragging');
-        if (s.mode === 'open' && !this._sidebarIsOpen()) {
-          this.$.backdrop?.classList.remove('hidden');
-        }
-      }
-      e.preventDefault();
-      const offset = s.mode === 'open'
-        ? -s.width + dx
-        : dx;
-      this._setSidebarDragOffset(offset);
-    };
-
-    const onTouchEnd = (e) => {
-      const s = this._sidebarSwipe;
-      if (!s) return;
-      if (!s.dragging) {
-        this._sidebarSwipe = null;
-        return;
-      }
-      const dx = e.changedTouches[0].clientX - s.startX;
-      const progress = s.mode === 'open'
-        ? Math.max(0, Math.min(1, dx / s.width))
-        : Math.max(0, Math.min(1, (s.width + dx) / s.width));
-      const shouldOpen = progress >= COMMIT_RATIO;
-      this._snapSidebarDrag(shouldOpen);
-    };
-
-    const onTouchCancel = () => {
-      if (!this._sidebarSwipe?.dragging) {
-        this._sidebarSwipe = null;
-        return;
-      }
-      this._snapSidebarDrag(this._sidebarIsOpen());
-    };
-
-    document.addEventListener('touchstart', onTouchStart, { passive: true });
-    document.addEventListener('touchmove', onTouchMove, { passive: false });
-    document.addEventListener('touchend', onTouchEnd, { passive: true });
-    document.addEventListener('touchcancel', onTouchCancel, { passive: true });
+    return WebChatSidebar._bindSidebarSwipeGestures(this);
   }
 
   openSidebar() {
-    this._resetSidebarDragStyles();
-    this.$.convSidebar.classList.add('open');
-    this.$.backdrop.classList.remove('hidden');
-    requestAnimationFrame(() => {
-      this.$.backdrop.classList.add('visible');
-      this._updateConvTitleTooltips();
-    });
-    document.body.style.overflow = 'hidden';
-    this._syncFloatingSettingsVisibility();
+    return WebChatSidebar.openSidebar(this);
   }
 
   closeSidebar() {
-    this._resetSidebarDragStyles();
-    this.$.convSidebar.classList.remove('open');
-    this.$.backdrop.classList.remove('visible');
-    setTimeout(() => this.$.backdrop.classList.add('hidden'), 300);
-    document.body.style.overflow = '';
-    this._syncFloatingSettingsVisibility();
+    return WebChatSidebar.closeSidebar(this);
   }
 
   setConnStatus(state, labelOverride) {
@@ -815,11 +686,17 @@ class ChatApp {
   }
 
   onAck(msg) {
+    const attempt = this._pendingSendAttempt;
+    if (attempt && (!msg?.client_message_id || msg.client_message_id === attempt.clientMessageId)) {
+      try { sessionStorage.removeItem('webchat_pending_send_v1'); } catch { /* ignore */ }
+      if (this.currentConvId) WebChatComposer.clearDraft(this, this.currentConvId);
+    }
     if (this._regenerating) {
       this._awaitingGenerationAck = false;
       return;
     }
     this._awaitingGenerationAck = false;
+    this._retryingPendingSend = false;
     const userMessageId = msg?.user_message_id;
     if (!userMessageId) return;
     const rows = this.$.chatMessages.querySelectorAll('.message-row.user:not([data-message-id])');
@@ -832,6 +709,7 @@ class ChatApp {
       this._syncMessageActions(last, 'user');
       return;
     }
+    this._pendingSendAttempt = null;
     if (!this.streaming) {
       void this.loadMessages();
     }
@@ -1271,7 +1149,8 @@ class ChatApp {
     let lastErr;
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
       try {
-        return await this.api(`/api/conversations/${id}`);
+        const draftId = WebChatComposer.getDraftId(this);
+        return await this.api(`/api/conversations/${id}?draft_id=${encodeURIComponent(draftId)}`);
       } catch (err) {
         lastErr = err;
         const retryable = /не найдена/i.test(err?.message || '');
@@ -1599,9 +1478,6 @@ class ChatApp {
       onToolStart: (name) => this.onToolStart(name),
       onToolDone: (name, summary, skipped) => this.onToolDone(name, summary, skipped),
       onProgress: (msg) => this.onProgress(msg),
-      onSubagentStart: (msg) => this.onSubagentStart(msg),
-      onSubagentProgress: (msg) => this.onSubagentProgress(msg),
-      onSubagentDone: (msg) => this.onSubagentDone(msg),
       onGenerationUpdate: (msg) => this.onGenerationUpdate(msg),
       onAck: (msg) => this.onAck(msg),
       onDone: (msg) => this.onTurnDone(msg),
@@ -1838,7 +1714,7 @@ class ChatApp {
         name === 'extract_text' ? 'doc_read' : (
           name === 'get_gallery' ? 'gallery' : (
             name === 'web_search' ? 'web_search' : (
-              name === 'fetch_url' ? 'web_fetch' : 'llm_tools'
+              'llm_tools'
             )
           )
         )
@@ -1860,7 +1736,7 @@ class ChatApp {
         stage: name === 'upscale_images' ? 'sd_upscale' : (
           name === 'generate_image' || name === 'img2img' ? 'sd_render' : (
             name === 'web_search' ? 'web_search' : (
-              name === 'fetch_url' ? 'web_fetch' : 'llm_tools'
+              'llm_tools'
             )
           )
         ),
@@ -1873,16 +1749,26 @@ class ChatApp {
     const detail = (name === 'web_search' && (summary || '').trim())
       ? String(summary).trim()
       : '';
-    if (
-      this.streamEl
-      && !this.streamText
-      && !this.streamImagesEl?.children.length
-    ) {
+    const hasText = Boolean(this.streamText);
+    const hasImages = Boolean(this.streamImagesEl?.children.length);
+    const liveTurn = Boolean(this.streaming || this._generationResumeActive);
+
+    if (liveTurn) {
+      if (!hasText && !hasImages) {
+        this.showProgress(null, {
+          stage: 'llm_thinking',
+          ...(detail ? { detail } : {}),
+        });
+      }
+      return;
+    }
+
+    if (this.streamEl && !hasText && !hasImages) {
       this.showProgress(null, {
         stage: 'llm_thinking',
         ...(detail ? { detail } : {}),
       });
-    } else if (!this.streamText) {
+    } else if (!hasText) {
       this.hideProgress();
     }
   }
@@ -1891,9 +1777,6 @@ class ChatApp {
     if (!msg) return;
     this._ensureStreamTarget();
     const prevHeight = this.streamEl ? this.streamEl.offsetHeight : 0;
-    if (Array.isArray(msg.subagents)) {
-      this._replaceSubagents(msg.subagents);
-    }
     if (msg.stage) {
       this._setUiActivityStage(msg.stage);
     }
@@ -1904,101 +1787,7 @@ class ChatApp {
       detail: msg.detail,
       preview: msg.preview,
     });
-    this._renderSubagentStatus();
     this._scheduleScrollToBottomIfStreamGrew(prevHeight);
-  }
-
-  _subagentList() {
-    return [...(this._activeSubagents?.values() || [])];
-  }
-
-  _subagentIsTerminal(status) {
-    return ['succeeded', 'failed', 'cancelled', 'rejected'].includes(
-      String(status || '').trim(),
-    );
-  }
-
-  _upsertSubagent(item) {
-    if (!item?.id) return;
-    if (!this._activeSubagents) this._activeSubagents = new Map();
-    const prev = this._activeSubagents.get(item.id) || {};
-    this._activeSubagents.set(item.id, { ...prev, ...item });
-  }
-
-  _replaceSubagents(list) {
-    const terminals = [];
-    for (const item of this._activeSubagents?.values() || []) {
-      if (this._subagentIsTerminal(item.status)) terminals.push(item);
-    }
-    this._activeSubagents = new Map();
-    (list || []).forEach((s) => this._upsertSubagent(s));
-    terminals.forEach((s) => {
-      if (this._activeSubagents.has(s.id)) return;
-      this._upsertSubagent(s);
-    });
-  }
-
-  _mergeTerminalSubagents(list) {
-    (list || []).forEach((s) => {
-      if (!s?.id) return;
-      const prev = this._activeSubagents?.get(s.id);
-      if (prev && !this._subagentIsTerminal(prev.status)) return;
-      this._upsertSubagent(s);
-    });
-  }
-
-  _renderSubagentStatus() {
-    if (!this.streamEl) return;
-    const status = this.streamEl.querySelector('.message-status');
-    if (typeof WebChatMessages?.renderSubagentStatus === 'function') {
-      WebChatMessages.renderSubagentStatus(status, this._subagentList());
-    }
-    if (this._activeSubagents?.size && status) {
-      status.classList.remove('hidden');
-      this._syncBusyWaitingClasses();
-    }
-  }
-
-  onSubagentStart(msg) {
-    if (!msg?.id) return;
-    this._ensureStreamTarget();
-    this._upsertSubagent({
-      id: msg.id,
-      role: msg.role,
-      title: msg.title,
-      status: 'running',
-      depth: msg.depth,
-    });
-    this._setUiActivityStage('llm_tools');
-    this.showProgress(msg.title || null, { stage: 'llm_tools' });
-    this._renderSubagentStatus();
-    this._scheduleScrollToBottom();
-  }
-
-  onSubagentProgress(msg) {
-    if (!msg?.id) return;
-    this._ensureStreamTarget();
-    this._upsertSubagent({
-      id: msg.id,
-      stage: msg.stage,
-      detail: msg.detail,
-      status: 'running',
-    });
-    this._renderSubagentStatus();
-    this._scheduleScrollToBottom();
-  }
-
-  onSubagentDone(msg) {
-    if (!msg?.id) return;
-    this._ensureStreamTarget();
-    const status = String(msg.status || '').trim();
-    this._upsertSubagent({
-      id: msg.id,
-      status: this._subagentIsTerminal(status) ? status : 'succeeded',
-      summary: msg.summary,
-    });
-    this._renderSubagentStatus();
-    this._scheduleScrollToBottom();
   }
 
   _setConvInProgress(inProgress) {
@@ -2027,6 +1816,8 @@ class ChatApp {
       this._ensureStreamTarget();
     } else {
       this._generationResumeActive = false;
+      this._retryingPendingSend = false;
+      this._retryPendingSend();
     }
     this._syncResumeProgress(msg);
     WebChatComposer.syncSendState(this);
@@ -2042,13 +1833,34 @@ class ChatApp {
 
   _onWsConnected(msg) {
     const inProgress = Boolean(msg?.in_progress || msg?.generation_in_progress);
+    this._retryPendingSend();
     if (inProgress) {
-      if (Array.isArray(msg.subagents)) {
-        this._replaceSubagents(msg.subagents);
-      }
       void this._resumeOngoingGeneration(msg);
     } else if (!this._generationWatchRunning) {
       this._generationResumeActive = false;
+    }
+  }
+
+  _retryPendingSend() {
+    const attempt = this._pendingSendAttempt;
+    if (this._retryingPendingSend
+      || attempt?.conversationId !== this.currentConvId
+      || !attempt?.clientMessageId
+      || !attempt?.payloadText
+      || this.socket?.ws?.readyState !== WebSocket.OPEN) return;
+    this._retryingPendingSend = true;
+    this._awaitingGenerationAck = true;
+    try {
+      this.socket.sendUserMessage(
+        attempt.payloadText,
+        attempt.attachmentIds || [],
+        attempt.integration || {},
+        attempt.text || '',
+        { clientMessageId: attempt.clientMessageId, draftId: attempt.draftId },
+      );
+    } catch (err) {
+      this._retryingPendingSend = false;
+      this.log?.warn('ws', `Повтор отправки не удался: ${err.message}`);
     }
   }
 
@@ -2153,10 +1965,6 @@ class ChatApp {
 
   _syncResumeProgress(status = {}) {
     if (!this.streamEl) return;
-    if (Array.isArray(status.subagents)) {
-      this._replaceSubagents(status.subagents);
-      this._renderSubagentStatus();
-    }
     const hasText = Boolean(WebChatMessages.assistantDisplayText(this.streamText || ''));
     const hasImages = Boolean(this.streamImagesEl?.children.length);
     const hasReasoning = Boolean(
@@ -2379,15 +2187,6 @@ class ChatApp {
 
     this._syncAssistantLayoutClasses(this.streamEl);
 
-    const cj = target.content_json || {};
-    this._mergeTerminalSubagents(cj.subagents);
-    (cj.active_subagents || []).forEach((s) => {
-      if (!s?.id) return;
-      const prev = this._activeSubagents?.get(s.id);
-      if (prev && this._subagentIsTerminal(prev.status)) return;
-      this._upsertSubagent(s);
-    });
-    this._renderSubagentStatus();
   }
 
   _watchGenerationUntilDone() {
@@ -2588,9 +2387,6 @@ class ChatApp {
       }
       const row = this._findRow(messageId);
       const msgEl = row?.querySelector('.chat-message.assistant');
-      if (msgEl && typeof WebChatMessages?.attachHistorySubagentBadge === 'function') {
-        WebChatMessages.attachHistorySubagentBadge(msgEl, target.content_json || {});
-      }
     } catch (err) {
       this.log?.warn('chat', `sync final text: ${err.message}`);
     }
@@ -2641,12 +2437,7 @@ class ChatApp {
       this._setStatusPreview(status, null);
       const pill = status.querySelector('.message-status-pill');
       if (pill) pill.classList.add('hidden');
-      const list = status.querySelector('.message-subagents');
-      const hasSubagents = Boolean(
-        list && !list.classList.contains('hidden') && list.children.length,
-      );
-      // FR-012: постоянная метка субагентов остаётся после done (не прятать вместе с progress).
-      status.classList.toggle('hidden', !hasSubagents);
+      status.classList.add('hidden');
     }
     el.classList.remove('has-live-preview');
     this._syncAssistantLayoutClasses(el);
@@ -2694,7 +2485,7 @@ class ChatApp {
         ?.querySelectorAll('[data-pending-send="1"]')
         .forEach((row) => row.remove());
       const attempt = this._pendingSendAttempt;
-      this._pendingSendAttempt = null;
+      this._retryingPendingSend = false;
       this._awaitingGenerationAck = false;
       if (attempt) {
         WebChatComposer.applyDraftToUi(this, {
@@ -2710,7 +2501,14 @@ class ChatApp {
     this._generationResumeActive = false;
     this._generationNotifyPending = false;
     this._generationHadImages = false;
+    const failedAttempt = this._pendingSendAttempt;
     this._pendingSendAttempt = null;
+    try { sessionStorage.removeItem('webchat_pending_send_v1'); } catch { /* ignore */ }
+    if (failedAttempt && !this._regenerating) {
+      this.$.chatMessages?.querySelectorAll('[data-pending-send="1"]').forEach((row) => row.remove());
+      WebChatComposer.applyDraftToUi(this, { text: failedAttempt.text || '', attachments: failedAttempt.attachments || [] });
+      WebChatComposer.saveDraft(this, this.currentConvId);
+    }
     this._awaitingGenerationAck = false;
     this.hideProgress();
     this.log?.error('ws', `Ошибка генерации (${code || 'unknown'})`, {
@@ -2744,7 +2542,6 @@ class ChatApp {
     this._setConvInProgress(false);
     this.streaming = false;
     this._uiActivityStage = null;
-    this._activeSubagents = new Map();
     this._recomputeUiState();
     WebChatComposer.syncSendState(this);
     if (!this.$.userInput.disabled) {
@@ -2954,38 +2751,91 @@ class ChatApp {
       wrap = document.createElement('div');
       wrap.className = 'message-status-preview-wrap hidden';
       wrap.setAttribute('aria-hidden', 'true');
-      const img = document.createElement('img');
-      img.className = 'message-status-preview';
-      img.alt = '';
-      img.decoding = 'async';
-      wrap.appendChild(img);
+      wrap.dataset.activePreviewIndex = '0';
       const pill = status.querySelector('.message-status-pill');
       if (pill) status.insertBefore(wrap, pill);
       else status.prepend(wrap);
     }
-    return {
-      wrap,
-      img: wrap.querySelector('.message-status-preview'),
-    };
+    let images = [...wrap.querySelectorAll('.message-status-preview')];
+    while (images.length < 2) {
+      const img = document.createElement('img');
+      img.className = 'message-status-preview ' + (images.length ? 'is-buffer' : 'is-active');
+      img.dataset.previewBuffer = String(images.length);
+      img.alt = '';
+      img.decoding = 'async';
+      wrap.appendChild(img);
+      images.push(img);
+    }
+    return { wrap, images: images.slice(0, 2) };
   }
 
   _setStatusPreview(status, previewUrl) {
     if (!status) return;
-    const { wrap, img } = this._ensureStatusPreviewNodes(status);
+    const { wrap, images } = this._ensureStatusPreviewNodes(status);
     const msgEl = status.closest('.chat-message');
     const url = (previewUrl || '').trim();
-    if (!url || !img) {
+    if (!url) {
+      wrap.dataset.previewRevision = String(Number(wrap.dataset.previewRevision || 0) + 1);
+      wrap.dataset.pendingPreviewUrl = '';
+      wrap.dataset.activePreviewIndex = '0';
+      wrap.style.removeProperty('aspect-ratio');
+      for (const [index, img] of images.entries()) {
+        img.onload = null;
+        img.onerror = null;
+        img.removeAttribute('src');
+        img.classList.toggle('is-active', index === 0);
+        img.classList.toggle('is-buffer', index !== 0);
+      }
       wrap.classList.add('hidden');
       wrap.setAttribute('aria-hidden', 'true');
-      img?.removeAttribute('src');
       status.classList.remove('has-preview');
       msgEl?.classList.remove('has-live-preview');
       return;
     }
-    if (img.getAttribute('src') !== url) {
-      img.src = url;
+
+    const activeIndex = Number(wrap.dataset.activePreviewIndex || 0) === 1 ? 1 : 0;
+    const active = images[activeIndex];
+    if (active?.getAttribute('src') === url || wrap.dataset.pendingPreviewUrl === url) {
+      wrap.classList.remove('hidden');
+      wrap.setAttribute('aria-hidden', 'false');
+      status.classList.add('has-preview');
+      msgEl?.classList.add('has-live-preview');
+      return;
     }
-    img.alt = 'Превью генерации';
+
+    const nextIndex = 1 - activeIndex;
+    const next = images[nextIndex];
+    const revision = Number(wrap.dataset.previewRevision || 0) + 1;
+    wrap.dataset.previewRevision = String(revision);
+    wrap.dataset.pendingPreviewUrl = url;
+    next.alt = 'Generation preview';
+    next.onload = async () => {
+      try {
+        await next.decode?.();
+      } catch {
+        return;
+      }
+      if (
+        wrap.dataset.previewRevision !== String(revision)
+        || wrap.dataset.pendingPreviewUrl !== url
+        || next.getAttribute('src') !== url
+      ) return;
+      if (!wrap.style.aspectRatio && next.naturalWidth && next.naturalHeight) {
+        wrap.style.aspectRatio = String(next.naturalWidth) + ' / ' + String(next.naturalHeight);
+      }
+      next.classList.remove('is-buffer');
+      next.classList.add('is-active');
+      active?.classList.remove('is-active');
+      active?.classList.add('is-buffer');
+      wrap.dataset.activePreviewIndex = String(nextIndex);
+      wrap.dataset.pendingPreviewUrl = '';
+    };
+    next.onerror = () => {
+      if (wrap.dataset.previewRevision === String(revision)) {
+        wrap.dataset.pendingPreviewUrl = '';
+      }
+    };
+    next.src = url;
     wrap.classList.remove('hidden');
     wrap.setAttribute('aria-hidden', 'false');
     status.classList.add('has-preview');
@@ -3076,18 +2926,9 @@ class ChatApp {
   }
 
   hideProgress() {
-    if (this._activeSubagents?.size) {
-      this._renderSubagentStatus();
-      return;
-    }
     if (!this.streamEl) return;
     const status = this.streamEl.querySelector('.message-status');
     if (status) this._setStatusPreview(status, null);
-    const list = status?.querySelector('.message-subagents');
-    if (list) {
-      list.classList.add('hidden');
-      list.replaceChildren();
-    }
     this.streamEl?.classList.remove('has-live-preview');
     status?.classList.add('hidden');
     this.streamEl.classList.remove('is-busy');

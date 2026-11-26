@@ -22,8 +22,8 @@ from app.db.models import PromptMacroCategory
 from app.db.repositories import PromptMacroRepository
 from app.db.session import get_db
 from app.services.macro_search_service import (
-    reindex_all_macro_embeddings,
     refresh_macro_embedding,
+    reindex_all_macro_embeddings,
     search_macros,
 )
 from app.services.prompt_macro_service import CATEGORY_LABELS, validate_alias

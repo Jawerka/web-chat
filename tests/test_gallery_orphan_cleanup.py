@@ -8,7 +8,6 @@ from pathlib import Path
 import pytest
 from httpx import AsyncClient
 
-from app.config import settings
 from app.integrations import media_utils
 from app.services.gallery_service import cleanup_orphan_generated_on_disk
 
@@ -125,3 +124,67 @@ async def test_orphan_cleanup_api(client: AsyncClient, isolated_generated: Path)
     assert done.status_code == 200
     assert done.json()["disk"]["deleted"] >= 1
     assert not old.exists()
+
+
+@pytest.mark.asyncio
+async def test_db_orphan_sweep_finds_asset_beyond_2000_and_keeps_favorite(
+    client: AsyncClient,
+) -> None:
+    import uuid
+    from datetime import UTC, datetime, timedelta
+
+    from app.db import session as db_session
+    from app.db.models import MediaAsset, MediaFavorite
+    from app.services.gallery_service import cleanup_orphan_media_assets
+
+    now = datetime.now(UTC)
+    old = now - timedelta(days=3)
+    orphan_id = uuid.UUID(int=9001)
+    favorite_id = uuid.UUID(int=9002)
+    assets = [
+        MediaAsset(
+            id=uuid.UUID(int=index + 1),
+            mime_type="image/png",
+            data=b"x",
+            original_name=f"recent-{index}.png",
+            gallery_kind="generation",
+            created_at=now,
+        )
+        for index in range(2005)
+    ]
+    assets.extend([
+        MediaAsset(
+            id=orphan_id,
+            mime_type="image/png",
+            data=b"old",
+            original_name="old-orphan.png",
+            gallery_kind="generation",
+            created_at=old,
+        ),
+        MediaAsset(
+            id=favorite_id,
+            mime_type="image/png",
+            data=b"fav",
+            original_name="old-favorite.png",
+            gallery_kind="generation",
+            created_at=old,
+        ),
+    ])
+    async with db_session.async_session_factory() as session:
+        session.add_all(assets)
+        session.add(
+            MediaFavorite(
+                media_source="db",
+                media_id=str(favorite_id),
+                user_id=None,
+            )
+        )
+        await session.commit()
+    async with db_session.async_session_factory() as session:
+        stats = await cleanup_orphan_media_assets(
+            session, dry_run=True, min_age_hours=1, dedup=False
+        )
+    candidates = set(stats["candidates"])
+    assert str(orphan_id) in candidates
+    assert str(favorite_id) not in candidates
+    assert stats["would_delete"] == 1

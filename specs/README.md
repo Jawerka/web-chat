@@ -47,3 +47,39 @@
 - **012** — не закрывать оптимистичный стрим по устаревшему `generation-status`; reconnect-sync только после `connected`; отмена SD завершает ход, а не «успешный» tool.
 - **013** — правка user-реплики + Send: PATCH и перегенерация в одном жесте; lock отправки не глотает вложенный regenerate; явный журнал при пропуске.
 - **014** — после завершения regenerate изображения видны в ленте без F5; тот же исход для кнопки и Edit+Send.
+
+- **015-session-access** — [spec](015-session-access/spec.md): F01/F02, roadmap T010–T012; закрыта: tasks и приёмка выполнены 2026-10-16; выпущена на сервер.
+
+- **016-durable-turn-results** — [spec](016-durable-turn-results/spec.md): F03/F15: исходники после commit, durable ack/done, fault matrix; roadmap T013–T015; закрыта и выпущена 2026-10-16.
+
+- **017-heavy-queue-lifecycle** — [spec](017-heavy-queue-lifecycle/spec.md): F04: живучесть workers, bounded shutdown и честный health; roadmap T016–T018; закрыта и выпущена 2026-10-16.
+
+- **018-cancel-owned-awaits** — [spec](018-cancel-owned-awaits/spec.md): F05/F08: отмена stream и cleanup задач/слотов субагентов; roadmap T019–T021; закрыта и выпущена 2026-10-16.
+
+- **019-delegation-tool-contract** — [spec](019-delegation-tool-contract/spec.md): F09/F10: наследование модели, allowlist и строгий ввод tools; roadmap T022–T024; закрыта и выпущена 2026-10-21.
+
+- **020-delegation-provenance** — [spec](020-delegation-provenance/spec.md): F11/roadmap T025–T027; перенос artifacts и citations через вложенные folds, устойчивые source_id, согласованные web_sources и явная неполнота. закрыта и выпущена 2026-10-22; C09 пройдена, 48 targeted tests passed, health ok.
+
+- **021-subagent-tree-scheduling** — [spec](021-subagent-tree-scheduling/spec.md): F12/roadmap T028–T030; раздельные live/compute limits, передача permit при ожидании потомка, общий run/tool/deadline budget, частичные результаты; закрыта и выпущена 2026-10-22; C10 пройдена, 36 tree tests + 1 отдельный SD test passed, health ok.
+
+- **022-subagent-turn-recovery** — [spec](022-subagent-turn-recovery/spec.md): F20/roadmap T031–T033; process identity, idempotent orphan recovery, active-turn live filters; закрыта и выпущена 2026-10-22; C11 пройдена, 50 combined tests passed, PostgreSQL migration/data-preservation verified, health ok.
+
+- **023-turn-draft-durability** — [spec](023-turn-draft-durability/spec.md): F14/F15; reasoning persistence, send idempotency/retry, per-tab attachment ownership; C12 browser acceptance passed in isolated staging and the package was released 2026-10-22.
+
+
+## Выпуск 2026-10-22
+
+Пакеты 023–030 и задачи T001–T054 прошли приёмку и контролируемый выпуск 2026-10-22. Финальный изолированный набор: 816 passed, 2 skipped, 7 deselected; production PostgreSQL migration, C12 staging browser acceptance, полный backup/rollback и post-restart health/MCP smoke test подтверждены. Подробности и ограничение model_matches=false см. docs/audit-progress.md. Незакоммиченные изменения сохранены.
+
+- **028-subagent-panel-control** — [spec](028-subagent-panel-control/spec.md): T046–T048; дерево субагентов, выборочная отмена ветки, явный retry. закрыта и выпущена 2026-10-22: implementation, tests and package acceptance passed; release record in docs/audit-progress.md.
+
+- **029-subagent-vision-eval** — [spec](029-subagent-vision-eval/spec.md): T049–T051; scoped image vision, truthful Russian SD summary, mock evaluation. закрыта и выпущена 2026-10-22: implementation, tests and package acceptance passed; release record in docs/audit-progress.md.
+
+- **030-docs-media-context** — [spec](030-docs-media-context/spec.md): T052–T054; DOCX tables, cursor cleanup, token budget. закрыта и выпущена 2026-10-22: implementation, tests and package acceptance passed; release record in docs/audit-progress.md.
+
+- **031-subagent-permission** — spec/031-subagent-permission/spec.md: прежний чекбокс разрешения субагентов; superseded удалением в 032 до незавершённой браузерной приёмки T020. Production migration/restart d4e5f6a7b8c9 произошли до этого удаления.
+
+
+- **032-remove-subagents** — spec/032-remove-subagents/spec.md: полное удаление subagent runtime/API/MCP/UI; отдельные web_search и document tools остаются; старые строки запусков архивируются. Runtime/API/MCP/UI removal deployed 2026-11-25; archive contains 4 prior runs; isolated browser/SQLite/PostgreSQL acceptance passed 2026-11-26 (mock LLM/search, no production auth changes).
+
+- **033-maintenance-alignment** — сопровождение, выравнивание модели/зависимостей и выделение regenerate; принята и выпущена 2026-11-26; доказательства в tasks.md.

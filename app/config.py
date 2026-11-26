@@ -7,12 +7,10 @@
 from __future__ import annotations
 
 import logging
-
 from ipaddress import ip_address
 from urllib.parse import urlparse
 
-from pydantic import field_validator
-from pydantic import model_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 logger = logging.getLogger(__name__)
@@ -64,13 +62,15 @@ class Settings(BaseSettings):
     sd_seed: int = 3191087996
     sd_width: int = 1024
     sd_height: int = 1024
-    # txt2img: n_iter = count при batch_size=1; верхняя граница за один вызов generate_image.
+    # img2img: короткая сторона init и результата (длинная ограничена DIM_MAX).
+    sd_img2img_short_side: int = 1024
+    # txt2img: технический потолок n_iter=count при batch_size=1; бюджет хода задается отдельно.
     sd_txt2img_max_n_iter: int = 50
     # Live preview из /sdapi/v1/progress (current_image) во время SD-инструментов.
     sd_preview_enabled: bool = True
     sd_preview_min_interval_sec: float = 0.6
     # Пропускать кадры, если base64 current_image длиннее (защита WS/памяти).
-    sd_preview_max_b64_chars: int = 600_000
+    sd_preview_max_b64_chars: int = 4_000_000
     # HTTP ReadTimeout для тяжелых txt2img/img2img запросов.
     # Дефолт 600с для медленных окружений иногда недостаточен.
     request_timeout: int = 1200
@@ -98,22 +98,16 @@ class Settings(BaseSettings):
     stream_flush_min_bytes: int = 2048
     max_files_per_message: int = 10
     max_tool_rounds: int = 10
-    # Повтор одного SD-tool (generate_image/img2img/upscale) в одном ходе
+    # Общее число txt2img изображений в одном ходе.
+    max_generated_images_per_turn: int = 10
+    # Лимит повторов img2img/upscale_images/web_search; generate_image имеет бюджет изображений.
     max_same_tool_per_turn: int = 3
     # Подряд пропущенных anti-loop (duplicate) с уже сохранёнными картинками → ранний done
     max_consecutive_tool_skips: int = 2
     max_history_messages: int = 60
+    # Conservative input-context budget; leaves room for system/tool overhead and completion.
+    llm_context_token_budget: int = 24_000
     max_extract_chars: int = 50000
-    # Субагенты (007): глубина ниже координатора, слоты на ход, свёртка
-    max_subagent_depth: int = 2
-    max_concurrent_subagents: int = 2
-    max_subagent_tool_rounds: int = 6
-    max_subagent_result_chars: int = 4096
-    max_subagent_brief_chars: int = 2000
-    max_coordinator_tool_result_chars: int = 8000
-    # 0 = использовать MCP_TIMEOUT
-    subagent_timeout_sec: int = 0
-    max_fetch_url_bytes: int = 1_572_864
     # Empty WEB_SEARCH_URL → built-in ddgs; non-empty → GET ?q= override
     web_search_url: str = ""
     web_search_max_results: int = 5
@@ -178,7 +172,7 @@ class Settings(BaseSettings):
     trusted_ws_origins: str = ""
     # IP reverse proxy, которым доверяем X-Forwarded-For (через запятую)
     trusted_proxy_ips: str = ""
-    # Доп. IP/хосты внутренних сервисов; хосты LLM_BASE_URL, SD_WEBUI_URL, PUBLIC_BASE_URL — автоматически
+    # Доп. IP/хосты внутренних сервисов. Основные хосты добавляются автоматически.
     trusted_internal_ips: str = ""
     # 127.0.0.1 / ::1 — LLM на том же хосте, dev
     trusted_internal_allow_loopback: bool = True
@@ -244,13 +238,6 @@ class Settings(BaseSettings):
     def effective_mcp_port(self) -> int:
         """Порт MCP (streamable-http); по умолчанию web_port + 1."""
         return self.mcp_port if self.mcp_port > 0 else self.web_port + 1
-
-    @property
-    def effective_subagent_timeout_sec(self) -> int:
-        """Таймаут одного subagent run; 0 в конфиге = MCP_TIMEOUT."""
-        if self.subagent_timeout_sec and self.subagent_timeout_sec > 0:
-            return self.subagent_timeout_sec
-        return self.mcp_timeout
 
     @model_validator(mode="after")
     def validate_auth_settings(self) -> Settings:

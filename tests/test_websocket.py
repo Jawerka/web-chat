@@ -11,10 +11,10 @@ from httpx import AsyncClient
 
 from app.db.models import MessageRole
 from app.db.session import dispose_database, init_db
-from tests.safety import assert_not_using_production_database, safe_configure_database
 from app.main import create_app
 from app.services.agent_orchestrator import AgentTurnResult
 from tests.helpers import sync_api_create_conversation
+from tests.safety import safe_configure_database
 
 
 @pytest.fixture
@@ -149,3 +149,38 @@ async def test_messages_list_after_db_insert(
     assert len(data) == 2
     assert data[0]["role"] == "user"
     assert data[1]["role"] == "assistant"
+
+
+def test_websocket_retry_returns_existing_ack_without_scheduling(
+    sync_client: TestClient,
+    test_conv_title: str,
+) -> None:
+    conv_id = sync_api_create_conversation(sync_client, test_conv_title)["id"]
+    client_id = uuid.uuid4()
+    prior = type("M", (), {"id": uuid.uuid4()})()
+
+    with (
+        patch(
+            "app.api.websocket.MessageRepository.get_by_client_message_id",
+            new=AsyncMock(return_value=prior),
+        ),
+        patch(
+            "app.api.websocket.AgentOrchestrator.run_conversation_turn",
+            new=AsyncMock(),
+        ) as turn,
+    ):
+        with sync_client.websocket_connect(f"/ws/{conv_id}") as ws:
+            ws.receive_json()
+            ws.send_json({
+                "type": "user_message",
+                "text": "same logical send",
+                "attachment_ids": [],
+                "client_message_id": str(client_id),
+            })
+            ack = ws.receive_json()
+
+    assert ack["type"] == "ack"
+    assert ack["user_message_id"] == str(prior.id)
+    assert ack["client_message_id"] == str(client_id)
+    assert ack["duplicate"] is True
+    turn.assert_not_awaited()

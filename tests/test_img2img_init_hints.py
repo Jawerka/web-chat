@@ -10,9 +10,8 @@ import pytest
 from httpx import AsyncClient
 
 from app.config import settings
-from app.db.models import Attachment
+from app.db.models import Attachment, Message, MessageRole
 from app.integrations.tool_executor import ToolExecutor, ToolResult
-from app.db.models import Message, MessageRole
 from app.services.message_builder import (
     append_img2img_init_hints,
     build_img2img_init_hint_text,

@@ -2,17 +2,15 @@
 
 from __future__ import annotations
 
-import uuid
-
 import pytest
 from httpx import ASGITransport, AsyncClient
 
 from app.config import settings
 from app.db.session import dispose_database, init_db
-from tests.safety import assert_not_using_production_database, safe_configure_database
 from app.main import create_app
 from app.security.rate_limit import reset_rate_limits_for_tests
 from tests.helpers import conversation_create_body, record_created_conversation
+from tests.safety import assert_not_using_production_database, safe_configure_database
 
 
 @pytest.fixture

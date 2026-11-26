@@ -178,7 +178,6 @@ class Conversation(Base):
         nullable=True,
         comment="Черновик composer (внешняя галерея / from-image), очищается после send",
     )
-
     preset: Mapped[Preset] = relationship(back_populates="conversations")
     owner: Mapped[User | None] = relationship(back_populates="conversations")
     messages: Mapped[list[Message]] = relationship(
@@ -192,6 +191,14 @@ class Message(Base):
     """Сообщение в беседе (история чата)."""
 
     __tablename__ = "messages"
+    __table_args__ = (
+        Index(
+            "uq_messages_conversation_client_id",
+            "conversation_id",
+            "client_message_id",
+            unique=True,
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     conversation_id: Mapped[uuid.UUID] = mapped_column(
@@ -203,6 +210,7 @@ class Message(Base):
     role: Mapped[MessageRole] = mapped_column(_str_enum(MessageRole), nullable=False)
     content_text: Mapped[str | None] = mapped_column(Text, nullable=True)
     content_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    client_message_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=_utc_now,
@@ -345,6 +353,7 @@ class Attachment(Base):
         nullable=True,
         index=True,
     )
+    draft_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     original_name: Mapped[str] = mapped_column(String(255), nullable=False)
     mime_type: Mapped[str] = mapped_column(String(127), nullable=False)
     size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -397,77 +406,3 @@ class DocumentChunk(Base):
     )
 
     attachment: Mapped[Attachment] = relationship(back_populates="document_chunks")
-
-
-class SubagentRole(enum.StrEnum):
-    """Роль изолированного исполнителя."""
-
-    IMAGE = "image"
-    DOCUMENT = "document"
-    WEB = "web"
-    GENERAL = "general"
-
-
-class SubagentRunStatus(enum.StrEnum):
-    """Статус запуска субагента."""
-
-    QUEUED = "queued"
-    RUNNING = "running"
-    SUCCEEDED = "succeeded"
-    FAILED = "failed"
-    CANCELLED = "cancelled"
-    REJECTED = "rejected"
-
-
-class SubagentRun(Base):
-    """Учётный запуск субагента или специалиста в ходе беседы."""
-
-    __tablename__ = "subagent_runs"
-    __table_args__ = (
-        Index(
-            "ix_subagent_runs_conversation_source",
-            "conversation_id",
-            "source_user_message_id",
-        ),
-    )
-
-    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
-    conversation_id: Mapped[uuid.UUID] = mapped_column(
-        Uuid,
-        ForeignKey("conversations.id", ondelete="CASCADE"),
-        nullable=False,
-    )
-    source_user_message_id: Mapped[uuid.UUID] = mapped_column(
-        Uuid,
-        ForeignKey("messages.id", ondelete="CASCADE"),
-        nullable=False,
-    )
-    parent_run_id: Mapped[uuid.UUID | None] = mapped_column(
-        Uuid,
-        ForeignKey("subagent_runs.id", ondelete="SET NULL"),
-        nullable=True,
-        index=True,
-    )
-    depth: Mapped[int] = mapped_column(Integer, nullable=False)
-    role: Mapped[str] = mapped_column(String(16), nullable=False)
-    status: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
-    task: Mapped[str] = mapped_column(Text, nullable=False)
-    brief: Mapped[str | None] = mapped_column(Text, nullable=True)
-    result_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
-    result_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
-    trace_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
-    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
-    started_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True),
-        nullable=True,
-    )
-    finished_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True),
-        nullable=True,
-    )
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True),
-        default=_utc_now,
-        server_default=func.now(),
-        nullable=False,
-    )

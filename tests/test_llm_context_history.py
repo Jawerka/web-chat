@@ -44,7 +44,13 @@ def test_assistant_with_tool_calls_gets_image_note() -> None:
         role=MessageRole.ASSISTANT,
         content_text="calling tool",
         content_json={
-            "tool_calls": [{"id": "c1", "type": "function", "function": {"name": "x", "arguments": "{}"}}],
+            "tool_calls": [
+                {
+                    "id": "c1",
+                    "type": "function",
+                    "function": {"name": "x", "arguments": "{}"},
+                }
+            ],
             "images": ["/media/asset/22222222-2222-2222-2222-222222222222"],
         },
     )
@@ -102,3 +108,69 @@ async def test_api_llm_context_endpoint(client, test_conv_title: str) -> None:
     data = resp.json()
     assert data["conversation_id"] == conv_id
     assert "messages" in data
+
+
+def test_context_budget_keeps_current_multimodal_input_and_atomic_tool_exchange() -> None:
+    from app.services.llm_context import budget_llm_messages
+
+    messages = [
+        {"role": "system", "content": "required system"},
+        {"role": "user", "content": "old question " * 200},
+        {"role": "assistant", "content": "old answer " * 200},
+        {"role": "assistant", "content": None, "tool_calls": [
+            {"id": "call-1", "type": "function", "function": {
+                "name": "search", "arguments": "{\"query\":\"needle\"}"
+            }}
+        ]},
+        {"role": "tool", "tool_call_id": "call-1", "content": "tool result"},
+        {"role": "assistant", "content": "tool summary"},
+        {"role": "user", "content": [
+            {"type": "text", "text": "current request"},
+            {"type": "image_url", "image_url": {"url": "/media/asset/test/llm"}},
+        ]},
+    ]
+    result = budget_llm_messages(messages, token_budget=4_500)
+    assert result.truncated
+    assert result.estimated_tokens <= result.token_budget
+    assert result.messages[0] == messages[0]
+    assert result.messages[-1] == messages[-1]
+    roles = [message["role"] for message in result.messages]
+    assert roles.count("assistant") >= 1
+    tool_call_index = next(
+        (i for i, message in enumerate(result.messages) if message.get("tool_calls")),
+        None,
+    )
+    assert tool_call_index is not None
+    assert result.messages[tool_call_index + 1]["role"] == "tool"
+
+
+def test_context_budget_marks_mandatory_overflow_without_dropping_current_user() -> None:
+    from app.services.llm_context import budget_llm_messages
+
+    messages = [
+        {"role": "system", "content": "S" * 200},
+        {"role": "user", "content": "current " * 200},
+    ]
+    result = budget_llm_messages(messages, token_budget=10)
+    assert result.mandatory_over_budget
+    assert result.messages == messages
+    assert result.truncated is False
+
+
+def test_unknown_model_uses_character_fallback(monkeypatch) -> None:
+    import sys
+    from types import SimpleNamespace
+
+    from app.services.llm_context import _token_counter
+
+    def unknown_model(_model):
+        raise KeyError("unknown model")
+
+    monkeypatch.setitem(
+        sys.modules,
+        "tiktoken",
+        SimpleNamespace(encoding_for_model=unknown_model),
+    )
+    counter, tokenizer = _token_counter("custom-local-alias")
+    assert tokenizer == "char_fallback_3.3"
+    assert counter("abcd") == 2

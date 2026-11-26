@@ -14,8 +14,8 @@ from app.db.models import PromptMacro
 from app.db.repositories import PromptMacroRepository
 from app.integrations.embedding_client import EmbeddingClient, cosine_similarity
 from app.services.prompt_macro_service import (
-    build_full_macro_catalog_block,
     append_full_macro_catalog_to_system,
+    build_full_macro_catalog_block,
 )
 
 _TOKEN_RE = re.compile(r"[\w\u0400-\u04ff]+", re.UNICODE)

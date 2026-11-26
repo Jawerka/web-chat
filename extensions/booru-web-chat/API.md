@@ -13,24 +13,27 @@
 
 ---
 
-## Общий поток (реализация v1.0.3)
+## Общий поток (реализация v1.0.4)
 
 ```text
 Клик по иконке расширения
   │
   ├─ inject.js на вкладке booru
-  │    extractPage() → tags, imageUrl|null, text, pageUrl
-  │    clipboard ← text (отсортированные теги через ", ")
+  │    extractPage() → tags, imageCandidates[], imageUrl, text, pageUrl
+  │    clipboard ← text
   │
-  ├─ если imageUrl:
-  │    executeScript: fetch(imageUrl) → base64 + mime
+  ├─ для каждого imageCandidates:
+  │    A) SW fetch (host_permissions + DNR Referer)
+  │    B) tab fetch credentials:include (CF cookies); DNR ACAO на части CDN
+  │    downscale если width*height > 16_777_216
   │    POST multipart → /api/conversations/from-image
-  │    при ошибке download/API → fallback tags-only
+  │    201 → success; 415/ошибка → следующий кандидат
   │
-  ├─ иначе (или fallback):
+  ├─ если кандидаты исчерпаны / нет URL:
   │    POST JSON → /api/conversations  { text, title, preset_slug }
+  │    badge img! + title с причиной
   │
-  └─ chrome.tabs.create(baseUrl + chat_url)  (если auth via tab)
+  └─ chrome.tabs.create(baseUrl + chat_url)  всегда после успешного create
 ```
 
 ### Превью video-поста
@@ -39,16 +42,16 @@
 
 | Приоритет | Источник |
 |-----------|----------|
-| 1 | `#image` / `#image-display` / site-specific |
-| 2 | `video#gelcomVideoPlayer[poster]`, любой `video[poster]` |
-| 3 | `meta[property="og:image"]` |
-| 4 | `link[rel="image_src"]`, twitter:image |
+| 1 | Site-specific full/large (`og:image`, CDN `large`, civitai `original=true`, …) |
+| 2 | `#image` / `#image-display` / sample |
+| 3 | `video#gelcomVideoPlayer[poster]`, любой `video[poster]` |
+| 4 | `meta[property="og:image"]`, `link[rel="image_src"]`, twitter:image |
+
+Derpibooru/tantabus: `/medium.` → `/large.` (не `/full.` — full часто > лимита пикселей).
 
 Canvas-захват кадра из `<video>` **не** используется (CORS CDN).
 
-**Почему не JSON с `image.url`:** CDN booru/reddit часто отдаёт **403** без Referer со страницы поста. Сервер web-chat и service worker расширения не имеют этого Referer. Загрузка только из **tab context** booru.
-
-**Почему не `credentials: 'include'`:** cookie `webchat_session` имеет `SameSite=Lax` и **не отправляется** на cross-site POST из origin `chrome-extension://`. Используйте `chrome.cookies.get` + заголовок `Cookie` (см. ниже).
+**Почему SW + tab:** SW с `host_permissions` обходит CORS; tab fetch нужен для Cloudflare (`cf_clearance`). DNR ставит Referer на CDN и при необходимости `Access-Control-Allow-Origin` для `tantabuscdn.net` / `wimg.rule34.xxx`.
 
 ---
 
@@ -83,7 +86,7 @@ Canvas-захват кадра из `<video>` **не** используется 
 Пример `curl` (замените cookie и путь к файлу):
 
 ```bash
-curl -sS -X POST "http://192.168.88.44:8090/api/conversations/from-image" \
+curl -sS -X POST "http://chat.reembow.home/api/conversations/from-image" \
   -H "Cookie: webchat_session=PASTE_TOKEN_HERE" \
   -F "text=anthro, dragon, solo" \
   -F "title=Новая беседа" \
@@ -101,11 +104,11 @@ form.append("preset_slug", "img2img");
 form.append("image", blob, "post.jpg");
 
 const cookie = await chrome.cookies.get({
-  url: "http://192.168.88.44:8090/",
+  url: "http://chat.reembow.home/",
   name: "webchat_session",
 });
 
-const res = await fetch("http://192.168.88.44:8090/api/conversations/from-image", {
+const res = await fetch("http://chat.reembow.home/api/conversations/from-image", {
   method: "POST",
   headers: { Cookie: `webchat_session=${cookie.value}` },
   body: form,
@@ -239,7 +242,8 @@ Cookie: webchat_session=...
 
 ```json
 "host_permissions": [
-  "http://192.168.88.44:8090/*",
+  "http://chat.reembow.home/*",
+  "http://192.168.88.38:8090/*",
   "*://*.e621.net/*",
   ...
 ]
@@ -273,34 +277,21 @@ async function webChatFetch(baseUrl, path, init = {}) {
 
 ---
 
-## Загрузка изображения с booru (tab context)
+## Загрузка изображения (SW + tab + DNR)
 
-Выполняется **на вкладке поста**, не в service worker:
+1. **Service worker fetch** — основной путь (`credentials: 'include'`, `cache: 'no-store'`). `host_permissions` обходят CORS; [`rules.json`](rules.json) выставляет Referer для CDN.
+2. **Tab fetch** — fallback в вкладке booru с `credentials: 'include'` (нужен для CF на rule34). Для CDN без ACAO DNR добавляет `Access-Control-Allow-Origin: *` только на `tantabuscdn.net` и `wimg.rule34.xxx`.
+3. **Downscale** — `createImageBitmap` + `OffscreenCanvas` в SW, если `width*height > MAX_IMAGE_PIXELS` (`16_777_216`, зеркало `app/config.py`).
+4. Кандидаты перебираются; HTTP **415** → следующий URL; исчерпание → tags-only + видимый badge.
 
-```javascript
-await chrome.scripting.executeScript({
-  target: { tabId },
-  func: async (url) => {
-    const res = await fetch(url);
-    if (!res.ok) return { ok: false, status: res.status };
-    const blob = await res.blob();
-    // … base64 для передачи в background
-  },
-  args: [imageUrl],
-});
-```
-
-Браузер сам ставит `Referer: https://e621.net/posts/…` (или rule34 / derpibooru).
-
-Ограничение: результат `executeScript` сериализуется — очень большие файлы (> ~10–15 MB) могут быть медленными; backend режет импорт на **15 MB**.
-
+Ограничение: результат tab `executeScript` сериализуется (base64) — даунскейл до отправки снижает размер. Backend режет импорт ~**25 MB** / лимит пикселей.
 ---
 
 ## Настройки расширения (`chrome.storage.sync`)
 
 | Ключ | Default | Описание |
 |------|---------|----------|
-| `webChatBaseUrl` | `http://192.168.88.44:8090` | без trailing `/` |
+| `webChatBaseUrl` | `http://192.168.88.38:8090` | без trailing `/`; в Chromium обычно override `http://chat.reembow.home` |
 | `presetSlug` | `img2img` | поле `preset_slug` в API |
 
 Чтение: `getSettings()` в [`src/background.js`](src/background.js). UI: [`src/options.html`](src/options.html).
@@ -322,10 +313,11 @@ globalThis.__booruWebChat.extractPage()
 ```javascript
 {
   ok: true,
-  count: 42,              // число тегов
+  count: 42,              // число тегов (для civitai обычно 1 — цельный prompt-блок)
   text: "a, b, c",        // formatTags(tags) — в clipboard и в API text
   tags: ["a", "b", "c"],  // сырой массив
-  imageUrl: "https://…",  // абсолютный URL превью или null (tags-only)
+  imageUrl: "https://…",  // первый кандидат или null
+  imageCandidates: ["https://…/large.png", "https://…/medium.png"],
   pageUrl: "https://e621.net/posts/123"
 }
 ```
@@ -336,28 +328,29 @@ globalThis.__booruWebChat.extractPage()
 { ok: false, error: "No tags found on this page" }
 ```
 
-Отсутствие картинки — **не** ошибка: `ok: true` с `imageUrl: null`.
+Отсутствие картинки — **не** ошибка: `ok: true` с пустым `imageCandidates`.
 
 ### Extractors
 
 | Модуль | Теги | Картинка |
 |--------|------|----------|
-| [`src/extractors/e621.js`](src/extractors/e621.js) | `#tag-list .tag-list-item[data-name]` | og / download / `#image` + video preview fallbacks |
-| [`src/extractors/rule34.js`](src/extractors/rule34.js) | `#tag-sidebar li.tag a` | `#image`, иначе poster / og:image (не `.mp4`) |
-| [`src/extractors/reddit.js`](src/extractors/reddit.js) | post title, `r/subreddit`, flair | `shreddit-post` / `content-href`, srcset |
-| [`src/extractors/derpibooru.js`](src/extractors/derpibooru.js) | hidden `#tags-form_old_tag_input` или `.tag[data-tag-name]` | `#image-display`; `/medium.` → `/full.`; иначе poster/og |
+| [`src/extractors/e621.js`](src/extractors/e621.js) | `#tag-list .tag-list-item[data-name]` | og / download / `#image` + fallbacks |
+| [`src/extractors/rule34.js`](src/extractors/rule34.js) | `#tag-sidebar li.tag a` | **og:image → `#image`** → poster (не `.mp4`) |
+| [`src/extractors/reddit.js`](src/extractors/reddit.js) | post title, `r/subreddit`, flair | `content-href`, srcset, og |
+| [`src/extractors/derpibooru.js`](src/extractors/derpibooru.js) | hidden `#tags-form_old_tag_input` или `.tag[data-tag-name]` | CDN `#image-display` / og; `/medium.` → `/large.` |
+| [`src/extractors/civitai.js`](src/extractors/civitai.js) | `__NEXT_DATA__` meta.prompt + Negative prompt (один элемент) | `image.civitai.com` `original=true` → `width=N` (**не** `api/og`) |
 | [`src/extractors/generic.js`](src/extractors/generic.js) | fallback | `#image` / `picture img` + preview fallbacks |
-| [`src/extractors/images.js`](src/extractors/images.js) | — | `isVideoUrl`, `pickBestUrl`, общие preview fallbacks |
+| [`src/extractors/images.js`](src/extractors/images.js) | — | `extractImageCandidates`, `isVideoUrl`, `isLowResUrl` |
+| [`src/constants.js`](src/constants.js) | — | `MAX_IMAGE_PIXELS = 16_777_216` |
 
-Формат тегов: [`src/format.js`](src/format.js) — dedupe, sort `localeCompare`, join `", "`.
+Формат тегов: [`src/format.js`](src/format.js) — dedupe, sort `localeCompare`, join `", "`. Для civitai текст — **один** элемент массива, чтобы sort не ломал порядок промпта.
 
 Добавление сайта:
 
-1. `src/extractors/news site.js` — `extractTags(doc)`, при необходимости image helper;
+1. `src/extractors/<site>.js` — `extractTags(doc)`, при необходимости image candidates;
 2. зарегистрировать в [`src/extractors/index.js`](src/extractors/index.js) и [`src/extractors/images.js`](src/extractors/images.js);
-3. `host_permissions` в [`manifest.json`](manifest.json);
-4. тест с HTML-снимком в [`tests/`](tests/) (ref можно положить рядом или в `tag-copy/ref/`).
-
+3. `host_permissions` (+ DNR Referer при необходимости) в [`manifest.json`](manifest.json) / [`rules.json`](rules.json);
+4. тест с HTML-снимком в [`refs/`](refs/) и [`tests/`](tests/).
 ---
 
 ## Открытие чата после успеха
@@ -413,22 +406,30 @@ pytest tests/test_conversation_import_external_url.py -q
 cd extensions/booru-web-chat
 npm install
 npm run build      # dist/inject.js
-npm test           # vitest, ref HTML: ../../tag-copy/ref/
+npm test           # vitest, ref HTML: refs/
 ```
 
-После правок `src/inject.js` или extractors — **обязательно** `npm run build` и Reload в `chrome://extensions`.
+На Windows, если доступны оба пути, после сборки задеплойте в папку Chrome Load unpacked:
+
+```powershell
+npm run deploy:chrome
+# или: .\scripts\deploy-to-chrome.ps1
+# V:\files\temp\extensions-web-chat\booru-web-chat → D:\Documents\apps\extension\booru-web-chat
+```
+
+После правок `src/inject.js` или extractors — **обязательно** `npm run build`, затем `deploy:chrome` (если D: доступен) и Reload в `chrome://extensions`.
 
 ---
 
 ## Чеклист при доработке
 
-- [ ] Cookie читается через `chrome.cookies`, не `credentials: 'include'`
-- [ ] Изображение booru качается в **tab context**, не из service worker
+- [ ] Auth: при cookie — fetch из вкладки web-chat с `credentials: 'include'`; без cookie — direct (чат всё равно открывается)
+- [ ] Изображение: SW-first, tab fallback; кандидаты + downscale до 16M px
 - [ ] Video URL (`.mp4`/`.webm`) не передаются как `image`
-- [ ] Нет превью → `POST /api/conversations` (tags-only), не badge `!`
+- [ ] Нет превью / все кандидаты упали → tags-only + badge `img!`, не молчаливый зелёный
 - [ ] Multipart: не задавать `Content-Type` вручную
 - [ ] `text` ≤ 100 000 символов (лимит schema)
-- [ ] `image.url` в JSON — только если уверены, что CDN не требует Referer
+- [ ] Новый CDN → `host_permissions` + Referer в `rules.json`
 - [ ] Новый `webChatBaseUrl` → `host_permissions` + Options
 - [ ] pytest web-chat не ломать: `tests/test_conversation_import*.py`
 
@@ -436,4 +437,4 @@ npm test           # vitest, ref HTML: ../../tag-copy/ref/
 
 ## Версия документа
 
-Соответствует расширению **v1.0.3** (`manifest.json`). При смене контракта обновите этот файл и секцию API в [`README.md`](README.md).
+Соответствует расширению **v1.0.4** (`manifest.json`). При смене контракта обновите этот файл и секцию API в [`README.md`](README.md).

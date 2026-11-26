@@ -170,3 +170,19 @@ cd /root/web-chat && source .venv/bin/activate && pytest -q
 3. `TRUSTED_PROXY_IPS=127.0.0.1`, `TRUSTED_WS_ORIGINS=https://<ваш-хост>`.
 4. Опционально: Basic Auth в nginx **или** `API_ACCESS_KEY` в приложении — [SECURITY.md](SECURITY.md).
 5. `nginx -t && systemctl reload nginx` → проверка чата и `/health` по HTTPS.
+
+
+---
+
+## Выпуск 2026-10-22 · пакеты 023–027
+
+Перед выпуском сняты полная копия БД и архив исходников с manifest и SHA-256. Снимок кода и инструкции: /var/backups/web-chat/pre-027-20261022/code/; полный архив БД/медиа: data/backups/database/web-chat-db-20261022T035727Z.tar.gz. Не восстанавливайте БД для отката только кода: сначала применяйте инструкции source rollback и проверяйте /api/health. Backup restore выполняйте отдельно по deploy/DATABASE-BACKUP.md.
+
+После штатного restart 2026-10-22: health ok; web-chat, PostgreSQL, MCP, LLM, SD и WD14 доступны; active turns и очередь равны нулю; workers 2/2. Выбранная модель отвечает через alias, но её configured name не совпадает с /v1/models; health сообщает model_matches=false. Реальные LLM/SD в ходе проверки не перезапускались. Следующие задачи развития: T046–T054 в tasks/todo.md.
+
+
+## Развитие T046–T054 · 2026-10-22
+
+Изолированный suite: 815 passed, 2 skipped, 7 deselected; Ruff и JS syntax checks clean. Migration c3d4e5f6a7b8 прошла на disposable PostgreSQL с нуля и поверх legacy run; terminal result сохранён. Дерево субагентов, branch cancel и retry проверены DB/UI runtime tests. Vision-parts проверены на own/foreign attachment. DOCX tables, полный cursor sweep и token budget покрыты isolated regressions. Evaluation использует только фиксированные mocks.
+
+Перед production rollout: проверить ./restart.sh status, /api/health, нулевые active turns/queue, затем выполнить полный backup по deploy/DATABASE-BACKUP.md; исходный код откатывать отдельно от DB restore, см. release record в docs/audit-progress.md. Не запускать pytest в рабочем каталоге с .env; использовать disposable copy.

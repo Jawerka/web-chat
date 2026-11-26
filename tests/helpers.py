@@ -3,18 +3,15 @@
 from __future__ import annotations
 
 import io
+import uuid
 from typing import Any
 
-from PIL import Image
-
 from httpx import AsyncClient
+from PIL import Image
+from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.testclient import TestClient
 
-import uuid
-
 from app.db.repositories import ConversationRepository
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from tests.cleanup import record_test_conversation_id
 from tests.conventions import TEST_CONVERSATION_PREFIX, format_test_conversation_title
 

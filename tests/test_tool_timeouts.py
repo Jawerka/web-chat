@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from app.config import settings
 from app.integrations.tool_definitions import (
-    TOOL_DEFINITIONS,
     _GALLERY_LIST_TIMEOUT_SEC,
+    TOOL_DEFINITIONS,
     tool_timeout_seconds,
 )
 

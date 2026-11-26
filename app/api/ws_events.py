@@ -9,7 +9,7 @@ from typing import Any
 
 from app.api.ws_manager import manager
 from app.db import session as db_session
-from app.services.generation_state import active_subagent_snapshots, get_generation_state
+from app.services.generation_state import get_generation_state
 
 logger = logging.getLogger(__name__)
 
@@ -21,16 +21,6 @@ _LOGS_FLUSH_INTERVAL_SEC = 0.4
 async def emit_progress(conversation_id: uuid.UUID, payload: dict[str, Any]) -> None:
     """Прогресс хода: подпись, этап, опционально процент (SD / LLM)."""
     frame = dict(payload)
-    if "subagents" not in frame:
-        try:
-            async with db_session.async_session_factory() as session:
-                frame["subagents"] = await active_subagent_snapshots(
-                    session,
-                    conversation_id,
-                )
-        except Exception:
-            logger.exception("emit_progress: subagents snapshot failed")
-            frame.setdefault("subagents", [])
     manager.set_progress(conversation_id, frame)
     await manager.send_json(
         conversation_id,
@@ -84,17 +74,28 @@ def schedule_logs_append(line: str) -> None:
     from app.logging_buffer import get_main_event_loop
 
     global _logs_flush_task
-    loop: asyncio.AbstractEventLoop | None = None
     try:
-        loop = asyncio.get_running_loop()
+        current_loop = asyncio.get_running_loop()
     except RuntimeError:
-        loop = get_main_event_loop()
-    if loop is None:
+        current_loop = None
+    loop = current_loop or get_main_event_loop()
+    if loop is None or loop.is_closed() or not loop.is_running():
         return
-    _logs_batch.append(line)
-    if _logs_flush_task is not None and not _logs_flush_task.done():
+
+    def _append_and_schedule() -> None:
+        global _logs_flush_task
+        _logs_batch.append(line)
+        if _logs_flush_task is None or _logs_flush_task.done():
+            _logs_flush_task = loop.create_task(_delayed_logs_flush())
+
+    try:
+        if current_loop is loop:
+            _append_and_schedule()
+        else:
+            loop.call_soon_threadsafe(_append_and_schedule)
+    except RuntimeError:
+        # Shutdown can close the loop after the running check.
         return
-    _logs_flush_task = loop.create_task(_delayed_logs_flush())
 
 
 async def _delayed_logs_flush() -> None:

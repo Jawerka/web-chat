@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+
 from dotenv import load_dotenv
 
 load_dotenv()
@@ -56,7 +57,8 @@ async def run_assign(*, user_slug: str, dry_run: bool) -> int:
                 role=UserRole.USER,
             )
             logger.info(
-                "Создан пользователь %s (%s) — задайте пароль через смену в БД или пересоздайте admin",
+                "Создан пользователь %s (%s) — задайте пароль через смену в БД "
+                "или пересоздайте admin",
                 slug,
                 user.id,
             )

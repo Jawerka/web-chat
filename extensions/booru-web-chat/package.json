@@ -1,12 +1,13 @@
 {
   "name": "booru-web-chat",
-  "version": "1.0.0",
+  "version": "1.0.4",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "esbuild src/inject.js --bundle --outfile=dist/inject.js --format=iife --global-name=__booruWebChatBundle",
     "icons": "node scripts/generate-icons.js",
     "prepare": "npm run icons && npm run build",
+    "deploy:chrome": "powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/deploy-to-chrome.ps1",
     "test": "vitest run",
     "test:watch": "vitest"
   },

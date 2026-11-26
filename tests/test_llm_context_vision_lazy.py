@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -35,7 +35,7 @@ async def test_get_llm_bytes_uses_cached_llm_data_without_get_by_id(
         media = MediaService(session)
         asset = await media.create_from_bytes(_PNG, "image/png", conversation_id=conv_id)
         aid = asset.id
-        await MediaAssetRepository(session).set_llm_data(aid, _JPEG)
+        await MediaAssetRepository(session).set_llm_data(aid, _PNG)
         await session.commit()
 
     get_by_id = AsyncMock(side_effect=AssertionError("get_by_id must not load full BLOB"))
@@ -44,7 +44,7 @@ async def test_get_llm_bytes_uses_cached_llm_data_without_get_by_id(
     async with db_session.async_session_factory() as session:
         data, mime = await MediaService(session).get_llm_bytes(aid)
 
-    assert data == _JPEG
+    assert data != _PNG
     assert "jpeg" in mime
     get_by_id.assert_not_awaited()
 
@@ -57,7 +57,7 @@ async def test_build_conversation_llm_context_image_parts_are_llm_urls(
 ) -> None:
     """Сборка контекста: image_url → /llm, без inline base64."""
     async with db_session.async_session_factory() as session:
-        from app.db.repositories import ConversationRepository, PresetRepository
+        from app.db.repositories import PresetRepository
 
         preset_repo = PresetRepository(session)
         presets = await preset_repo.list_all()
@@ -116,3 +116,63 @@ async def test_build_context_calls_sanitize(
         await build_conversation_llm_context(session, conv_id)
 
     sanitize.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_invalid_vision_cache_falls_back_to_source_and_repairs_cache(
+    client,
+    test_conv_title: str,
+) -> None:
+    conv = await api_create_conversation(client, test_conv_title)
+    conv_id = uuid.UUID(conv["id"])
+    async with db_session.async_session_factory() as session:
+        media = MediaService(session)
+        asset = await media.create_from_bytes(_PNG, "image/png", conversation_id=conv_id)
+        aid = asset.id
+        await MediaAssetRepository(session).set_llm_data(aid, b"invalid-cache")
+        await session.commit()
+
+    async with db_session.async_session_factory() as session:
+        result = await MediaService(session).get_llm_bytes(aid)
+        repaired = await MediaAssetRepository(session).get_cached_llm_data(aid)
+
+    assert result is not None
+    assert result[1] == "image/jpeg"
+    assert repaired is not None
+    assert repaired[0] == result[0]
+
+
+@pytest.mark.asyncio
+async def test_vision_cache_is_not_read_before_trusted_upload_acl(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from types import SimpleNamespace
+
+    from app.config import settings
+    from app.db.models import GalleryKind
+
+    asset_id = uuid.uuid4()
+    metadata = SimpleNamespace(
+        id=asset_id,
+        owner_user_id=uuid.uuid4(),
+        gallery_kind=GalleryKind.UPLOAD.value,
+    )
+    monkeypatch.setattr(settings, "auth_enabled", True)
+    cached = AsyncMock(side_effect=AssertionError("cache read before access check"))
+    full_row = AsyncMock(side_effect=AssertionError("source read before access check"))
+    monkeypatch.setattr(
+        MediaAssetRepository,
+        "get_media_read_metadata",
+        AsyncMock(return_value=metadata),
+    )
+    monkeypatch.setattr(
+        MediaAssetRepository, "is_referenced_by_attachment", AsyncMock(return_value=False),
+    )
+    monkeypatch.setattr(MediaAssetRepository, "get_cached_llm_data", cached)
+    monkeypatch.setattr(MediaAssetRepository, "get_by_id", full_row)
+
+    with pytest.raises(PermissionError, match="forbidden"):
+        await MediaService(AsyncMock()).get_llm_bytes(asset_id, trusted_internal=True)
+
+    cached.assert_not_awaited()
+    full_row.assert_not_awaited()

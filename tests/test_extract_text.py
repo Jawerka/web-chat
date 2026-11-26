@@ -10,9 +10,9 @@ from starlette.datastructures import UploadFile
 
 from app.db import session as db_session
 from app.db.session import dispose_database, init_db
-from tests.safety import assert_not_using_production_database, safe_configure_database
 from app.integrations.tool_executor import ToolExecutor
 from app.services.attachment_service import AttachmentService
+from tests.safety import assert_not_using_production_database, safe_configure_database
 
 
 @pytest.mark.asyncio

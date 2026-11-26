@@ -61,3 +61,48 @@ async def test_llm_warmup_endpoint(
     data = response.json()
     assert data["ok"] is True
     assert data["model"] == "warm-model"
+
+
+@pytest.mark.asyncio
+async def test_llm_models_reports_configured_id_mismatch_without_replacing_it(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "llm_model", "configured-alias")
+    async def fetch_models(self) -> list[str]:
+        return ["api-model"]
+    async def resolve_model(self, override: str | None = None) -> str:
+        return "configured-alias"
+    monkeypatch.setattr("app.api.config_api.LLMClient.fetch_models", fetch_models)
+    monkeypatch.setattr("app.api.config_api.LLMClient.resolve_model", resolve_model)
+
+    response = await client.get("/api/config/llm-models")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["model_matches"] is False
+    assert data["configured"] == "configured-alias"
+    assert data["resolved"] == "configured-alias"
+
+
+@pytest.mark.asyncio
+async def test_llm_models_does_not_warn_for_auto_selection_or_match(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.config import settings
+
+    async def fetch_models(self) -> list[str]:
+        return ["api-model"]
+    async def resolve_model(self, override: str | None = None) -> str:
+        return "api-model"
+    monkeypatch.setattr("app.api.config_api.LLMClient.fetch_models", fetch_models)
+    monkeypatch.setattr("app.api.config_api.LLMClient.resolve_model", resolve_model)
+
+    monkeypatch.setattr(settings, "llm_model", "")
+    response = await client.get("/api/config/llm-models")
+    assert response.json()["model_matches"] is None
+    monkeypatch.setattr(settings, "llm_model", "api-model")
+    response = await client.get("/api/config/llm-models")
+    assert response.json()["model_matches"] is True

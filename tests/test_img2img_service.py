@@ -29,31 +29,61 @@ def _make_png(w: int, h: int) -> bytes:
     return buf.getvalue()
 
 
-def test_prepare_init_image_keeps_small_size() -> None:
+def test_prepare_init_image_upscales_small_to_short_side() -> None:
     raw = _make_png(640, 480)
-    prepared = prepare_init_image(raw, source_name="ref.png")
-    assert prepared.width == 640
-    assert prepared.height == 480
+    prepared = prepare_init_image(raw, source_name="ref.png", short_side=1024)
+    assert (prepared.width, prepared.height) == (1368, 1024)
     assert prepared.source_name == "ref.png"
     assert prepared.png_bytes[:8] == b"\x89PNG\r\n\x1a\n"
 
 
-def test_prepare_init_image_downscales_large() -> None:
+def test_prepare_init_image_downscales_to_short_side() -> None:
     raw = _make_png(3000, 2000)
-    prepared = prepare_init_image(raw, max_side=2048)
-    assert max(prepared.width, prepared.height) <= 2048
+    prepared = prepare_init_image(raw, max_side=2048, short_side=1024)
+    assert (prepared.width, prepared.height) == (1536, 1024)
+
+
+def test_prepare_init_image_square_1252() -> None:
+    prepared = prepare_init_image(_make_png(1252, 1252), short_side=1024)
+    assert (prepared.width, prepared.height) == (1024, 1024)
+
+
+def test_prepare_init_image_portrait_1000x2000() -> None:
+    prepared = prepare_init_image(_make_png(1000, 2000), short_side=1024)
+    assert (prepared.width, prepared.height) == (1024, 2048)
+
+
+def test_prepare_init_image_keeps_target_when_already_1024() -> None:
+    prepared = prepare_init_image(_make_png(1536, 1024), short_side=1024)
+    assert (prepared.width, prepared.height) == (1536, 1024)
+
+
+def test_prepare_init_image_caps_long_side_for_extreme_aspect() -> None:
+    prepared = prepare_init_image(_make_png(3000, 1000), max_side=2048, short_side=1024)
+    assert max(prepared.width, prepared.height) == 2048
+    assert min(prepared.width, prepared.height) < 1024
 
 
 def test_resolve_output_dimensions_auto() -> None:
     w, h = resolve_output_dimensions(0, 0, 777, 555)
-    assert w == 776  # aligned to 8
-    assert h == 552
+    assert min(w, h) == 1024
+    assert max(w, h) <= 2048
 
 
 def test_resolve_output_dimensions_explicit() -> None:
     w, h = resolve_output_dimensions(1024, 768, 100, 100)
-    assert w == 1024
-    assert h == 768
+    assert (w, h) == (1368, 1024)
+
+
+def test_resolve_output_dimensions_upscales_explicit_short_side() -> None:
+    w, h = resolve_output_dimensions(512, 512, 100, 100)
+    assert (w, h) == (1024, 1024)
+
+
+def test_resolve_output_dimensions_caps_long_side() -> None:
+    w, h = resolve_output_dimensions(0, 0, 3000, 1000)
+    assert max(w, h) == 2048
+    assert min(w, h) < 1024
 
 
 def test_sanitize_llm_dimension_auto_and_clamp() -> None:

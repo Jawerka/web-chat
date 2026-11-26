@@ -91,16 +91,9 @@ class ToolExecutor:
         emit_image: ImageEmit | None = None,
         emit: EventEmit | None = None,
         tool_state: Any | None = None,
-        subagent_slot: asyncio.Semaphore | None = None,
-        subagent_depth: int = 0,
-        subagent_run_id: uuid.UUID | None = None,
-        subagent_role: str | None = None,
-        llm: Any | None = None,
-        parent_tool_names: tuple[str, ...] | list[str] | None = None,
+        allowed_tool_names: tuple[str, ...] | list[str] | None = None,
     ) -> None:
         """Опциональная async-сессия БД (для оркестратора с открытой транзакцией)."""
-        from app.services.agent.subagent.limits import make_subagent_slot
-
         self._session = session
         self._conversation_id = conversation_id
         self._sd_webui_url = sd_webui_url
@@ -110,15 +103,8 @@ class ToolExecutor:
         self._emit_image = emit_image
         self._emit = emit
         self._tool_state = tool_state
-        self._subagent_slot = (
-            subagent_slot if subagent_slot is not None else make_subagent_slot()
-        )
-        self._subagent_depth = subagent_depth
-        self._subagent_run_id = subagent_run_id
-        self._subagent_role = subagent_role
-        self._llm = llm
-        self._parent_tool_names = (
-            tuple(parent_tool_names) if parent_tool_names is not None else None
+        self._allowed_tool_names = (
+            frozenset(allowed_tool_names) if allowed_tool_names is not None else None
         )
         # Закреплённый init из user-сообщения на весь ход (несколько img2img подряд).
         self._pinned_user_init: tuple[bytes, str] | None = None
@@ -150,6 +136,23 @@ class ToolExecutor:
                 await session.rollback()
                 raise
 
+    def is_tool_allowed(self, name: str) -> bool:
+        """None — standalone совместимость; пустой набор запрещает все tools."""
+        return self._allowed_tool_names is None or name in self._allowed_tool_names
+
+    @staticmethod
+    def tool_not_allowed_result(name: str) -> ToolResult:
+        return ToolResult(content=json.dumps({
+            "status": "rejected", "error": "tool_not_allowed", "tool": name,
+        }, ensure_ascii=False), image_urls=[])
+
+    @staticmethod
+    def invalid_tool_arguments_result(name: str, detail: str) -> ToolResult:
+        return ToolResult(content=json.dumps({
+            "status": "rejected", "error": "invalid_tool_arguments",
+            "tool": name, "detail": detail,
+        }, ensure_ascii=False), image_urls=[])
+
     async def run(self, name: str, arguments: dict[str, Any]) -> ToolResult:
         """
         Выполнить инструмент по имени.
@@ -157,6 +160,12 @@ class ToolExecutor:
         Raises:
             ValueError: Неизвестный инструмент.
         """
+        if not self.is_tool_allowed(name):
+            return self.tool_not_allowed_result(name)
+        if not isinstance(arguments, dict):
+            return self.invalid_tool_arguments_result(
+                name, "Аргументы инструмента должны быть JSON-объектом",
+            )
         log_event(
             logger,
             "tool_invoke",
@@ -167,7 +176,7 @@ class ToolExecutor:
         try:
             validated = validate_tool_arguments(name, arguments)
         except ValueError as exc:
-            return ToolResult(content=str(exc), image_urls=[])
+            return self.invalid_tool_arguments_result(name, str(exc))
         try:
             return await self._registry.execute(name, self, validated)
         except TurnCancelled:
@@ -414,7 +423,8 @@ class ToolExecutor:
                 )
             elif not llm_had_init:
                 return ToolResult(
-                    content="Ошибка: init image not found — укажите init_image_url или прикрепите изображение",
+                    content=("Ошибка: init image not found — укажите init_image_url "
+                     "или прикрепите изображение"),
                     image_urls=[],
                 )
             else:
@@ -820,7 +830,7 @@ class ToolExecutor:
 
     async def _search_conversation_documents(self, arguments: dict[str, Any]) -> str:
         """RAG/keyword поиск по документам текущей беседы (без сырого extract)."""
-        from app.services.agent.subagent.folding import compact_document_search_hits
+        from app.services.agent.tool_result_helpers import compact_document_search_hits
         from app.services.document_rag_service import (
             search_conversation_documents as rag_search,
         )
@@ -892,19 +902,3 @@ class ToolExecutor:
             if url and url not in urls:
                 urls.append(url)
         return urls
-
-    def tool_result_from_subagent_fold(self, fold: dict[str, Any]) -> ToolResult:
-        """Свёртка spawn → tool-result родителя с URL картинок для ленты."""
-        from app.services.agent.subagent.folding import (
-            fold_to_parent_tool_content,
-            image_urls_from_artifacts,
-        )
-
-        urls, aids = image_urls_from_artifacts(fold.get("artifacts"))
-        return ToolResult(
-            content=fold_to_parent_tool_content(fold),
-            image_urls=urls,
-            image_asset_ids=aids or None,
-            # Worker already called emit_image when the parent callback exists.
-            images_streamed=self._emit_image is not None and bool(urls),
-        )

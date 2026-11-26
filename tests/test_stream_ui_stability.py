@@ -139,7 +139,7 @@ def test_progress_scroll_only_when_height_changes() -> None:
     show = CHAT_JS.split("showProgress(text,")[1].split("_streamBubbleHasBody()")[0]
     assert "offsetHeight" in show
     assert "_scheduleScrollToBottomIfStreamGrew" in show
-    on_prog = CHAT_JS.split("  onProgress(msg) {")[1].split("  _subagentList()")[0]
+    on_prog = CHAT_JS.split("  onProgress(msg) {")[1].split("  _setConvInProgress(")[0]
     assert "prevHeight" in on_prog
     assert "_scheduleScrollToBottomIfStreamGrew" in on_prog
     assert "_scheduleScrollToBottom();" not in on_prog

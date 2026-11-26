@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from app.integrations.tool_executor import ToolResult
-from app.services.agent_orchestrator import AgentOrchestrator, _SD_TOOL_SEMAPHORE
+from app.services.agent_orchestrator import _SD_TOOL_SEMAPHORE, AgentOrchestrator
 from app.services.turn_context import TurnContext
 
 

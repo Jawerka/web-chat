@@ -170,7 +170,7 @@ check_requirements() {
     SKIP_SYSTEMD=1
   fi
 
-  [[ -f "${INSTALL_ROOT}/requirements.txt" ]] || die "не найден ${INSTALL_ROOT}/requirements.txt"
+  [[ -f "${INSTALL_ROOT}/pyproject.toml" ]] || die "не найден ${INSTALL_ROOT}/pyproject.toml"
   [[ -f "${INSTALL_ROOT}/app/main.py" ]] || die "не похоже на корень web-chat: ${INSTALL_ROOT}"
   info "Python: $py ($ver)"
 }
@@ -184,11 +184,13 @@ setup_venv() {
   [[ -d "${INSTALL_ROOT}/.venv" ]] || "$py" -m venv "${INSTALL_ROOT}/.venv"
   # shellcheck source=/dev/null
   source "${INSTALL_ROOT}/.venv/bin/activate"
-  pip install -q --upgrade pip wheel
+  local constraints="${INSTALL_ROOT}/constraints-py312-linux.txt"
+  [[ -f "$constraints" ]] || die "не найден $constraints"
+  python -m pip install -q --upgrade -c "$constraints" pip wheel
   if [[ "$DEV_DEPS" == "1" ]]; then
-    pip install -q -r "${INSTALL_ROOT}/requirements-dev.txt"
+    python -m pip install -q -c "$constraints" -e "${INSTALL_ROOT}[dev]"
   else
-    pip install -q -r "${INSTALL_ROOT}/requirements.txt"
+    python -m pip install -q -c "$constraints" -e "${INSTALL_ROOT}"
   fi
 }
 
@@ -272,6 +274,10 @@ install_logrotate() {
 
 run_tests() {
   [[ "$SKIP_TESTS" == "1" ]] && return 0
+  if [[ -f "${INSTALL_ROOT}/.env" ]]; then
+    info "pytest пропущен: нужна отдельная тестовая копия без .env (см. tasks/plan.md)"
+    return 0
+  fi
   info "pytest…"
   # shellcheck source=/dev/null
   source "${INSTALL_ROOT}/.venv/bin/activate"

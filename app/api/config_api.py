@@ -83,6 +83,7 @@ class LlmModelsOut(BaseModel):
     resolved: str
     source: str
     models: list[str]
+    model_matches: bool | None = None
 
 
 class SdModelEntry(BaseModel):
@@ -228,6 +229,7 @@ async def get_llm_models(
         resolved=resolved,
         source=source,
         models=models,
+        model_matches=(configured in models) if configured and models else None,
     )
 
 

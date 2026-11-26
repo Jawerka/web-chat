@@ -9,12 +9,11 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from PIL import Image, PngImagePlugin
 
+from app.services.media_registry import MediaRegistry
 from app.services.sd_bridge_service import (
     create_import_token,
     reset_bridge_store_for_tests,
-    resolve_import_payload,
 )
-from app.services.media_registry import MediaRegistry
 
 
 def _png_with_parameters(params: str) -> bytes:

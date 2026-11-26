@@ -51,7 +51,9 @@ class AppError(Exception):
             payload["error_id"] = error_id
         return payload
 
-    def to_http_body(self, *, status_code: int = 400, error_id: str | None = None) -> dict[str, Any]:
+    def to_http_body(
+        self, *, status_code: int = 400, error_id: str | None = None
+    ) -> dict[str, Any]:
         body: dict[str, Any] = {
             "detail": self.user_message,
             "code": self.code,

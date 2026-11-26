@@ -65,7 +65,7 @@ async def test_bootstrap_admin_assigns_conversations(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from app.db import session as db_session
-    from app.db.repositories import ConversationRepository, PresetRepository, UserRepository
+    from app.db.repositories import ConversationRepository, PresetRepository
     from app.services.auth_service import ensure_bootstrap_admin
 
     async with db_session.async_session_factory() as session:
@@ -102,7 +102,6 @@ async def test_admin_lists_and_creates_users(
     from app.db import session as db_session
     from app.db.models import UserRole
     from app.db.repositories import UserRepository
-
     from app.security.passwords import hash_password
 
     async with db_session.async_session_factory() as session:

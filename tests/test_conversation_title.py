@@ -46,7 +46,9 @@ def test_strip_generic_generation_prefix() -> None:
         strip_generic_conversation_title_prefix("Генерация изображений Твайлайт в саду")
         == "Твайлайт в саду"
     )
-    assert strip_generic_conversation_title_prefix("Генерация изображений") == "Генерация изображений"
+    assert (
+        strip_generic_conversation_title_prefix("Генерация изображений") == "Генерация изображений"
+    )
     assert format_conversation_title_for_display("Генерация: портрет кота") == "портрет кота"
 
 

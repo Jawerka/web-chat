@@ -6,8 +6,6 @@ from app.services.turn_status import (
     CANCELLED,
     COMPLETED,
     FAILED,
-    STREAMING,
-    TOOL_RUNNING,
     patch_completed,
     patch_interrupted,
     status_code_to_turn_phase,

@@ -21,16 +21,19 @@ from tests.helpers import sync_api_create_conversation
 
 
 @pytest.mark.asyncio
-async def test_health_public_base_url_follows_request_host(client: AsyncClient) -> None:
-    """PUBLIC_BASE_URL в /api/health совпадает с Host браузера (LAN)."""
+async def test_health_public_base_url_uses_configured_profile(client: AsyncClient) -> None:
+    """Request URL follows Host while the configured LAN base stays unchanged."""
+    from app.public_url import public_base_url_lan
+
     r = await client.get(
         "/api/health",
         headers={"Host": "192.168.88.44:8090"},
     )
     assert r.status_code == 200
     data = r.json()
+    configured_lan = public_base_url_lan()
     assert data["public_base_url"] == "http://192.168.88.44:8090"
-    assert data["public_base_url_lan"] == "http://192.168.88.44:8090"
+    assert data["public_base_url_lan"] == configured_lan
 
 
 @pytest.mark.asyncio
@@ -66,8 +69,7 @@ async def test_stream_draft_add_images_dedupes_for_f5_resume(
 ) -> None:
     """SD → F5: сервер не дублирует URL в черновике; UI _setGridImages дедуплирует при resume."""
     from app.db import session as db_session
-    from app.db.models import MessageRole
-    from app.db.repositories import ConversationRepository, MessageRepository, PresetRepository
+    from app.db.repositories import ConversationRepository, PresetRepository
     from app.db.session import dispose_database, init_db
     from tests.safety import assert_not_using_production_database, safe_configure_database
 

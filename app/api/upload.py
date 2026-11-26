@@ -24,6 +24,7 @@ router = APIRouter(prefix="/upload", tags=["upload"])
 async def upload_files(
     files: list[UploadFile] = File(..., description="Один или несколько файлов"),
     conversation_id: uuid.UUID | None = Form(None),
+    draft_id: str | None = Form(None),
     db: AsyncSession = Depends(get_db),
     user: RequestUser | None = Depends(get_request_user),
 ) -> UploadResponse:
@@ -60,6 +61,7 @@ async def upload_files(
             attachment = await service.register_upload(
                 upload,
                 conversation_id=conversation_id,
+                draft_id=draft_id,
             )
         except UploadValidationError as exc:
             raise HTTPException(

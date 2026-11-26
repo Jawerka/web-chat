@@ -4,7 +4,6 @@ MCP-инструменты для работы с документами.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import uuid
 
@@ -12,6 +11,7 @@ from fastmcp import FastMCP
 
 from app.config import settings
 from app.db.session import async_session_factory
+from app.integrations.mcp_loop import run_on_main_loop
 from app.services.attachment_service import AttachmentService
 
 logger = logging.getLogger(__name__)
@@ -38,7 +38,7 @@ def register_document_tools(mcp: FastMCP) -> None:
     """Зарегистрировать extract_text на MCP-сервере."""
 
     @mcp.tool()
-    def extract_text(attachment_id: str, max_chars: int = 50000) -> str:
+    async def extract_text(attachment_id: str, max_chars: int = 50000) -> str:
         """
         Извлечь текст из загруженного файла (PDF, DOCX, TXT, изображение с OCR).
 
@@ -48,4 +48,4 @@ def register_document_tools(mcp: FastMCP) -> None:
         """
         logger.info("MCP extract_text attachment_id=%s", attachment_id)
         limit = max_chars if max_chars > 0 else settings.max_extract_chars
-        return asyncio.run(_extract_text_async(attachment_id, limit))
+        return await run_on_main_loop(_extract_text_async(attachment_id, limit))

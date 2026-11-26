@@ -48,15 +48,6 @@
         case 'progress':
           h.onProgress?.(msg);
           break;
-        case 'subagent_start':
-          h.onSubagentStart?.(msg);
-          break;
-        case 'subagent_progress':
-          h.onSubagentProgress?.(msg);
-          break;
-        case 'subagent_done':
-          h.onSubagentDone?.(msg);
-          break;
         case 'generation_update':
           h.onGenerationUpdate?.(msg);
           break;
@@ -74,12 +65,14 @@
       }
     }
 
-    sendUserMessage(llmText, attachmentIds, integration, displayText = null) {
+    sendUserMessage(llmText, attachmentIds, integration, displayText = null, options = {}) {
       const payload = {
         type: 'user_message',
         text: llmText,
         attachment_ids: attachmentIds,
         ...integration,
+        ...(options.clientMessageId ? { client_message_id: options.clientMessageId } : {}),
+        ...(options.draftId ? { draft_id: options.draftId } : {}),
       };
       if (displayText != null && displayText !== llmText) {
         payload.display_text = displayText;

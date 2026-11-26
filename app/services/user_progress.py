@@ -32,7 +32,6 @@ _TOOL_STAGE: dict[str, str] = {
     "search_conversation_documents": STAGE_DOC_READ,
     "get_gallery": STAGE_GALLERY,
     "web_search": STAGE_WEB_SEARCH,
-    "fetch_url": STAGE_WEB_FETCH,
 }
 
 _STAGE_LABEL: dict[str, str] = {

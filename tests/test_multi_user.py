@@ -77,7 +77,6 @@ async def test_assign_orphan_conversations(
 ) -> None:
     from app.db import session as db_session
     from app.db.repositories import ConversationRepository, PresetRepository, UserRepository
-
     from app.security.passwords import hash_password
 
     async with db_session.async_session_factory() as session:

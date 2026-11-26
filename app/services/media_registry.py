@@ -10,16 +10,14 @@ from __future__ import annotations
 import logging
 import uuid
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from datetime import UTC, datetime
-
 from app.db.models import GalleryKind, MediaAsset
-from app.db.repositories import GalleryAssetMeta, MediaAssetRepository
+from app.db.repositories import GalleryAssetMeta
 from app.db.uow import SqlAlchemyUnitOfWork
-from app.integrations.sd_filename import resolve_upload_display_name
 from app.integrations.media_utils import (
     GENERATED_ROOT,
     asset_media_url,
@@ -28,6 +26,8 @@ from app.integrations.media_utils import (
     safe_filename,
     safe_generated_filename,
 )
+from app.integrations.sd_filename import resolve_upload_display_name
+from app.services.committed_media_cleanup import defer_generated_file_cleanup
 
 logger = logging.getLogger(__name__)
 
@@ -137,10 +137,11 @@ class MediaRegistry:
         conversation_id: uuid.UUID | None = None,
         mime_type: str | None = None,
     ) -> RegisteredAsset | None:
-        """Перенести файл из data/generated/ в БД; удалить файл с диска при успехе."""
+        """Перенести файл из data/generated/ в БД; удалить исходник только после commit."""
         if not path.is_file():
             return None
         filename = safe_generated_filename(path.name) or safe_filename(path.name)
+        source_stat = path.stat()
         data = path.read_bytes()
         guessed = mime_type or _guess_mime(filename)
         reg = await self.register_image(
@@ -149,13 +150,16 @@ class MediaRegistry:
             conversation_id=conversation_id,
             original_name=filename,
         )
-        try:
-            path.unlink(missing_ok=True)
-            stem = Path(filename).stem
-            for ext in (".webp", ".jpg"):
-                (GENERATED_ROOT / "thumbs" / f"{stem}{ext}").unlink(missing_ok=True)
-        except OSError as exc:
-            logger.warning("media_registry: не удалось удалить %s: %s", path, exc)
+        defer_generated_file_cleanup(
+
+            self._uow.session, path, source_stat,
+
+            [GENERATED_ROOT / "thumbs" / f"{Path(filename).stem}{ext}"
+
+             for ext in (".webp", ".jpg")],
+
+        )
+
         return reg
 
     async def list_gallery_metadata(
@@ -172,6 +176,18 @@ class MediaRegistry:
             owner_user_id=owner_user_id,
             gallery_kind=gallery_kind,
             gallery_kinds=gallery_kinds,
+        )
+
+    async def list_gallery_metadata_page(
+        self,
+        *,
+        after_id: uuid.UUID | None,
+        limit: int,
+    ) -> list[GalleryAssetMeta]:
+        """Stable cursor page for maintenance scans; excludes BLOB columns."""
+        return await self._repo.list_gallery_metadata_page(
+            after_id=after_id,
+            limit=limit,
         )
 
     async def get_by_id(self, asset_id: uuid.UUID) -> MediaAsset | None:

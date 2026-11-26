@@ -10,9 +10,9 @@ from fastapi.testclient import TestClient
 
 from app.api.ws_events import broadcast_gallery_update, schedule_logs_append
 from app.api.ws_manager import manager
+from app.db.session import dispose_database, init_db
 from app.main import create_app
 from tests.safety import safe_configure_database
-from app.db.session import dispose_database, init_db
 
 
 @pytest.fixture
@@ -50,17 +50,6 @@ def test_ws_events_ping(sync_client: TestClient) -> None:
         assert hello["channel"] == "system"
         ws.send_json({"type": "ping"})
         assert ws.receive_json()["type"] == "pong"
-
-
-@pytest.fixture(autouse=True)
-def _reset_log_broadcast_state() -> None:
-    from app.api import ws_events as we
-
-    we._logs_batch = []
-    we._logs_flush_task = None
-    yield
-    we._logs_batch = []
-    we._logs_flush_task = None
 
 
 @pytest.mark.asyncio
@@ -245,3 +234,75 @@ def test_websocket_connected_shows_in_progress(
                 hello = ws2.receive_json()
                 assert hello["type"] == "connected"
                 assert hello.get("in_progress") is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("auth_enabled,multi_user_enabled", [(True, False), (False, True)])
+async def test_scoped_system_events_exclude_anonymous(
+    monkeypatch, auth_enabled, multi_user_enabled
+):
+    """В режиме изоляции адресный payload получает только совпавший user id."""
+    import uuid
+
+    from app.api.ws_manager import ConnectionManager
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "auth_enabled", auth_enabled)
+    monkeypatch.setattr(settings, "multi_user_enabled", multi_user_enabled)
+    cm = ConnectionManager()
+    owner, other, anonymous = AsyncMock(), AsyncMock(), AsyncMock()
+    owner_id, other_id = uuid.uuid4(), uuid.uuid4()
+    cm._system_websockets = {owner, other, anonymous}
+    cm._system_subscriber_ids = {owner: owner_id, other: other_id, anonymous: None}
+    await cm.broadcast_system({"type": "gallery_update"}, target_user_id=owner_id)
+    owner.send_json.assert_awaited_once()
+    other.send_json.assert_not_awaited()
+    anonymous.send_json.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_authenticated_mode_excludes_anonymous_log_subscriber(monkeypatch):
+    """Даже старый анонимный подписчик не получает общий журнал при auth."""
+    from app.api.ws_manager import ConnectionManager
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "auth_enabled", True)
+    cm = ConnectionManager()
+    ws = AsyncMock()
+    cm._system_websockets = {ws}
+    cm._system_subscriber_ids = {ws: None}
+    await cm.broadcast_system({"type": "logs_append", "lines": ["private"]})
+    ws.send_json.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_public_single_operator_keeps_legacy_gallery_updates(monkeypatch):
+    """Без auth/изоляции legacy-владелец галереи не скрывает общее уведомление."""
+    import uuid
+
+    from app.api.ws_manager import ConnectionManager
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "auth_enabled", False)
+    monkeypatch.setattr(settings, "multi_user_enabled", False)
+    cm = ConnectionManager()
+    ws = AsyncMock()
+    cm._system_websockets = {ws}
+    cm._system_subscriber_ids = {ws: None}
+    await cm.broadcast_system({"type": "gallery_update"}, target_user_id=uuid.uuid4())
+    ws.send_json.assert_awaited_once()
+
+
+def test_schedule_logs_append_ignores_closed_main_loop(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.api import ws_events
+
+    closed_loop = asyncio.new_event_loop()
+    closed_loop.close()
+    monkeypatch.setattr("app.logging_buffer.get_main_event_loop", lambda: closed_loop)
+    ws_events._logs_flush_task = None
+    ws_events._logs_batch = []
+
+    ws_events.schedule_logs_append("late log")
+
+    assert ws_events._logs_flush_task is None
+    assert ws_events._logs_batch == []

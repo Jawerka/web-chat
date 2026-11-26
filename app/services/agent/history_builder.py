@@ -10,7 +10,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
-from app.db.models import Message, MessageRole
+from app.db.models import MessageRole
 from app.db.repositories import (
     AttachmentRepository,
     ConversationRepository,
@@ -22,7 +22,6 @@ from app.diag_logging import log_event
 from app.integrations.sd_recipe import append_live_sd_system_suffix
 from app.services.agent.llm_user_parts import llm_user_parts
 from app.services.agent.rag_injector import apply_macros_and_rag_to_system
-from app.services.agent.subagent.prompts import append_coordinator_delegation
 from app.services.attachment_service import AttachmentService
 from app.services.message_builder import (
     append_img2img_batch_hint,
@@ -162,7 +161,6 @@ async def prepare_conversation_turn(
         document_rag=document_rag,
     )
     system_prompt = append_live_sd_system_suffix(system_prompt, sd_webui_url)
-    system_prompt = append_coordinator_delegation(system_prompt)
 
     history = await msg_repo.list_for_llm(
         conversation_id,
@@ -196,122 +194,3 @@ async def prepare_conversation_turn(
         rag_hits=rag_hits,
         preset_tools=resolved_tools,
     )
-
-
-async def prepare_regenerate_turn_messages(
-    session: AsyncSession,
-    *,
-    conversation_id: uuid.UUID,
-    user_message_id: uuid.UUID,
-    macro_context: str,
-    document_rag: bool,
-    llm_text_override: str | None,
-    tools_for_preset_slug: Any,
-    build_regenerate_user_message: Any,
-    sd_webui_url: str | None = None,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]] | None, list[dict[str, Any]] | None, Message]:
-    """Подготовить llm_messages для regenerate."""
-    conv_repo = ConversationRepository(session)
-    preset_repo = PresetRepository(session)
-    msg_repo = MessageRepository(session)
-
-    conversation = await conv_repo.get_by_id(conversation_id)
-    if conversation is None:
-        raise ValueError("Беседа не найдена")
-
-    user_message = await msg_repo.get_by_id(user_message_id)
-    if user_message is None or user_message.conversation_id != conversation_id:
-        raise ValueError("Сообщение не найдено")
-    if user_message.role != MessageRole.USER:
-        raise ValueError("Перегенерация возможна только для сообщения пользователя")
-
-    await msg_repo.delete_after(
-        conversation_id,
-        after_created_at=user_message.created_at,
-    )
-
-    preset = await preset_repo.get_by_id(conversation.preset_id)
-    system_prompt = preset.system_prompt if preset else ""
-    preset_tools = tools_for_preset_slug(
-        preset.slug if preset else None,
-        sd_webui_url=sd_webui_url,
-    )
-
-    user_parts: list[dict[str, Any]] | str
-    if user_message.content_json and "parts" in user_message.content_json:
-        user_parts = user_message.content_json["parts"]
-    else:
-        user_parts = user_message.content_text or ""
-
-    macro_repo = PromptMacroRepository(session)
-    all_macros = await macro_repo.list_all()
-    alias_to_body = alias_map_from_macros(all_macros)
-    regen_query = user_message.content_text or ""
-    if not regen_query.strip() and isinstance(user_parts, list):
-        regen_query = " ".join(
-            p.get("text", "")
-            for p in user_parts
-            if isinstance(p, dict) and p.get("type") == "text"
-        )
-
-    system_prompt, rag_hits = await apply_macros_and_rag_to_system(
-        session,
-        conversation_id=conversation_id,
-        system_prompt=system_prompt,
-        macro_context=macro_context,
-        user_text=regen_query,
-        all_macros=all_macros,
-        document_rag=document_rag,
-        log_prefix="(regenerate) ",
-    )
-    system_prompt = append_live_sd_system_suffix(system_prompt, sd_webui_url)
-    system_prompt = append_coordinator_delegation(system_prompt)
-
-    history = await msg_repo.list_for_llm(
-        conversation_id,
-        settings.max_history_messages,
-    )
-    history = [m for m in history if m.created_at < user_message.created_at]
-
-    att_repo = AttachmentRepository(session)
-    user_attachments = await filter_available_image_attachments(
-        session,
-        await att_repo.list_for_message(user_message_id),
-    )
-
-    llm_user_text = (llm_text_override or "").strip() or None
-    if llm_user_text:
-        hint_head = llm_user_text.split("\n\n", 1)[0].strip()
-        has_gen_preset = bool(
-            hint_head and is_img2img_gen_preset_instruction_block(hint_head)
-        )
-        log_event(
-            logger,
-            "img2img_gen_preset_turn",
-            "regenerate with llm_text override",
-            preset_slug=preset.slug if preset else None,
-            has_gen_preset_block=has_gen_preset,
-            llm_text_len=len(llm_user_text),
-            stored_text_len=len(user_message.content_text or ""),
-            user_text_preview=llm_user_text[:120],
-        )
-
-    llm_messages: list[dict[str, Any]] = []
-    if system_prompt:
-        llm_messages.append({"role": "system", "content": system_prompt})
-    llm_messages.extend(
-        history_to_llm_messages(history, alias_to_body=alias_to_body),
-    )
-    llm_messages.append(
-        await build_regenerate_user_message(
-            session,
-            llm_user_text=llm_user_text,
-            user_parts=user_parts,
-            user_attachments=user_attachments,
-            preset=preset,
-            alias_to_body=alias_to_body,
-            fallback_text=user_message.content_text or "",
-        )
-    )
-
-    return llm_messages, rag_hits, preset_tools, user_message

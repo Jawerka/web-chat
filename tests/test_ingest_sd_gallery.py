@@ -18,23 +18,29 @@ MINIMAL_PNG = base64.b64decode(
 
 @pytest.mark.asyncio
 async def test_ingest_sd_sets_generation_gallery_kind(
+    isolated_session_factory,
+    repo_conv_title: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     gen = tmp_path / "generated"
     gen.mkdir()
     monkeypatch.setattr(media_utils, "GENERATED_ROOT", gen)
+    monkeypatch.setattr("app.services.media_service.GENERATED_ROOT", gen)
 
-    from app.db import session as db_session
-    from app.db.repositories import ConversationRepository
+    from app.db.repositories import ConversationRepository, PresetRepository
     from app.services.media_service import MediaService
 
     filename = "sd_out.png"
     (gen / filename).write_bytes(MINIMAL_PNG)
     tool_text = f"Изображение 1:\n  URL: /media/generated/{filename}\n"
 
-    async with db_session.async_session_factory() as session:
-        conv = await ConversationRepository(session).create(title="t")
+    async with isolated_session_factory() as session:
+        preset = await PresetRepository(session).get_default()
+        assert preset is not None
+        conv = await ConversationRepository(session).create(
+            title=repo_conv_title, preset_id=preset.id,
+        )
         await session.commit()
         conv_id = conv.id
 

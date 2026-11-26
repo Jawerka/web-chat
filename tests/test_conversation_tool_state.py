@@ -63,13 +63,6 @@ def test_max_same_web_search_raises() -> None:
         state.before_tool("web_search", {"query": "q4"}, cancel_event=ev)
 
 
-def test_max_same_fetch_url_raises() -> None:
-    state = ConversationToolState(max_same_tool_per_turn=3)
-    ev = asyncio.Event()
-    for i in range(3):
-        state.before_tool("fetch_url", {"url": f"https://ex.example/{i}"}, cancel_event=ev)
-    with pytest.raises(ToolAntiLoopExceeded, match="Слишком много вызовов fetch_url"):
-        state.before_tool("fetch_url", {"url": "https://ex.example/4"}, cancel_event=ev)
 
 
 def test_cancel_before_tool() -> None:
@@ -78,3 +71,84 @@ def test_cancel_before_tool() -> None:
     ev.set()
     with pytest.raises(TurnCancelled):
         state.before_tool("generate_image", {"prompt": "x"}, cancel_event=ev)
+
+
+def test_generate_image_count_reserves_and_refunds_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "max_generated_images_per_turn", 10)
+    monkeypatch.setattr(settings, "sd_txt2img_max_n_iter", 50)
+    state = ConversationToolState()
+    first = {"prompt": "scene", "count": 10}
+    assert state.before_tool("generate_image", first, cancel_event=asyncio.Event()) == 10
+    state.settle_generate_image(10, 3)
+    assert state.generated_image_count == 3
+    assert state.image_budget_note() == "Готово 3 из 10, остальные не удалось создать."
+
+    retry = {"prompt": "another scene", "count": 7}
+    assert state.before_tool("generate_image", retry, cancel_event=asyncio.Event()) == 7
+    state.settle_generate_image(7, 7)
+    assert state.generated_image_count == 10
+    assert state.image_budget_note() is None
+
+
+def test_generate_image_count_is_clamped_to_remaining_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "max_generated_images_per_turn", 10)
+    state = ConversationToolState()
+    first = {"prompt": "first", "count": 3}
+    assert state.before_tool("generate_image", first, cancel_event=asyncio.Event()) == 3
+    state.settle_generate_image(3, 3)
+
+    second = {"prompt": "second", "count": 10}
+    assert state.before_tool("generate_image", second, cancel_event=asyncio.Event()) == 7
+    assert second["count"] == 7
+
+
+def test_generate_image_calls_share_ten_image_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "max_generated_images_per_turn", 10)
+    state = ConversationToolState()
+    for index in range(10):
+        reserved = state.before_tool(
+            "generate_image",
+            {"prompt": f"scene {index}", "count": 1},
+            cancel_event=asyncio.Event(),
+        )
+        assert reserved == 1
+        state.settle_generate_image(1, 1)
+
+    with pytest.raises(ToolAntiLoopExceeded) as exc:
+        state.before_tool(
+            "generate_image",
+            {"prompt": "scene 11", "count": 1},
+            cancel_event=asyncio.Event(),
+        )
+    assert exc.value.kind == "image_budget"
+    assert state.image_budget_note() == (
+        "Готово 10 из 11. Достигнут лимит 10 изображений за ход; "
+        "оставшиеся изображения не запускались."
+    )
+
+
+def test_generate_image_duplicate_args_are_still_rejected() -> None:
+    state = ConversationToolState()
+    args = {"prompt": "same scene", "count": 1}
+    state.before_tool("generate_image", args, cancel_event=asyncio.Event())
+    with pytest.raises(ToolAntiLoopExceeded) as exc:
+        state.before_tool("generate_image", args, cancel_event=asyncio.Event())
+    assert exc.value.kind == "duplicate"
+
+
+def test_generate_image_count_is_capped_by_turn_budget() -> None:
+    from app.integrations.tool_schemas import validate_tool_arguments
+
+    assert validate_tool_arguments(
+        "generate_image", {"prompt": "scene", "count": 10}
+    )["count"] == 10
+    with pytest.raises(ValueError, match="Некорректные аргументы generate_image"):
+        validate_tool_arguments("generate_image", {"prompt": "scene", "count": 11})

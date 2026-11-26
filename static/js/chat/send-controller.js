@@ -58,19 +58,38 @@
       const pendingImages = app.pendingAttachments
         .map((a) => mediaFullUrl(a.preview_url))
         .filter(Boolean);
+      const clientMessageId = window.createClientUuid();
+      const draftId = WebChatComposer.getDraftId(app);
+      app._composerDraftId = draftId;
       app._pendingSendAttempt = {
         text: rawText,
         attachments: app.pendingAttachments.map((a) => ({ ...a })),
+        clientMessageId,
+        draftId,
+        conversationId: app.currentConvId,
+        payloadText,
+        attachmentIds: ids,
+        integration: app.getWsIntegrationPayload(),
       };
+      try { sessionStorage.setItem('webchat_pending_send_v1', JSON.stringify(app._pendingSendAttempt)); } catch { /* draft remains in composer storage */ }
       app.addUserBubble(rawText, null, pendingImages);
       WebChatComposer.resetUi(app);
       WebChatComposer.clearDraft(app, app.currentConvId);
       app.startStreaming();
 
       try {
-        app.socket.sendUserMessage(payloadText, ids, app.getWsIntegrationPayload(), rawText);
+        app._awaitingGenerationAck = true;
+        app.socket.sendUserMessage(payloadText, ids, app._pendingSendAttempt.integration, rawText, {
+          clientMessageId,
+          draftId,
+        });
       } catch (err) {
+        const attempt = app._pendingSendAttempt;
+        app.$.chatMessages.querySelectorAll('[data-pending-send="1"]').forEach((row) => row.remove());
         app._pendingSendAttempt = null;
+        try { sessionStorage.removeItem('webchat_pending_send_v1'); } catch { /* ignore */ }
+        WebChatComposer.applyDraftToUi(app, { text: attempt?.text || rawText, attachments: attempt?.attachments || [] });
+        WebChatComposer.saveDraft(app, app.currentConvId);
         app.showError(err.message);
         app.endStreaming();
       }
@@ -80,7 +99,17 @@
     }
   }
 
+  function restorePendingSend() {
+    try {
+      const pending = JSON.parse(sessionStorage.getItem('webchat_pending_send_v1') || 'null');
+      return pending?.clientMessageId && pending?.payloadText ? pending : null;
+    } catch {
+      return null;
+    }
+  }
+
   window.WebChatSend = {
+    restorePendingSend,
     sendMessage,
   };
 })();

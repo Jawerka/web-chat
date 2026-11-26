@@ -15,7 +15,7 @@ SD_BATCH_SIZE = 1
 
 def clamp_txt2img_n_iter(count: int) -> int:
     """Привести count к допустимому n_iter (1 … sd_txt2img_max_n_iter)."""
-    cap = settings.sd_txt2img_max_n_iter
+    cap = min(settings.sd_txt2img_max_n_iter, settings.max_generated_images_per_turn)
     try:
         n = int(count)
     except (TypeError, ValueError):

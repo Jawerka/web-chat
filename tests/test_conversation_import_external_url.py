@@ -44,8 +44,9 @@ async def test_from_image_external_url(
     assert data["chat_url"] == f"/?conv={data['conversation_id']}"
     assert len(data["attachments"]) == 1
 
-    from app.db import session as db_session
     import uuid
+
+    from app.db import session as db_session
 
     conv_id = uuid.UUID(data["conversation_id"])
     async with db_session.async_session_factory() as session:
