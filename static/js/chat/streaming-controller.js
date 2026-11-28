@@ -6,6 +6,8 @@
   'use strict';
 
   function startStreaming(app, { expectUserAck = true } = {}) {
+    app._generationFollow = false;
+    app._generationFollowScrollTop = null;
     app._generationSyncEpoch = (app._generationSyncEpoch || 0) + 1;
     app._awaitingGenerationAck = Boolean(expectUserAck);
     app.streaming = true;
@@ -19,9 +21,9 @@
     const el = document.createElement('div');
     el.className = 'chat-message assistant streaming waiting';
     el.innerHTML = `
+      ${WebChatMessages.MESSAGE_STATUS_HTML}
       <div class="message-bubble"></div>
       <div class="message-images"></div>
-      ${WebChatMessages.MESSAGE_STATUS_HTML}
     `;
     const content = document.createElement('div');
     content.className = 'message-content';

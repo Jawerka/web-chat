@@ -60,7 +60,8 @@ def fetch_sd_progress(sd_webui_url: str | None = None) -> dict[str, Any] | None:
     if isinstance(eta, (int, float)) and eta > 0:
         detail_parts.append(f"осталось ~{int(eta)} с")
 
-    preview = preview_data_url_from_b64(data.get("current_image"))
+    # На подготовке WebUI может возвращать current_image от предыдущей задачи.
+    preview = preview_data_url_from_b64(data.get("current_image")) if sampling_step > 0 else None
 
     out: dict[str, Any] = {
         "active": True,

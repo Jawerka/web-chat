@@ -77,3 +77,22 @@ def test_fetch_sd_progress_idle() -> None:
 
     assert snap is not None
     assert snap["active"] is False
+
+
+def test_fetch_sd_progress_does_not_show_previous_frame_at_step_zero() -> None:
+    response = MagicMock()
+    response.json.return_value = {
+        "progress": 0.4,
+        "state": {"sampling_step": 0, "sampling_steps": 50, "job_count": 1},
+        "current_image": "previous-task-image",
+    }
+    session = MagicMock()
+    session.get.return_value = response
+    with (
+        patch("app.integrations.sd_progress.get_sd_session", return_value=session),
+        patch("app.integrations.sd_progress.preview_data_url_from_b64") as decode,
+    ):
+        snap = fetch_sd_progress("http://sd.test:7860")
+    assert snap["active"] is True
+    assert "preview" not in snap
+    decode.assert_not_called()

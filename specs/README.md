@@ -83,3 +83,5 @@
 - **032-remove-subagents** — spec/032-remove-subagents/spec.md: полное удаление subagent runtime/API/MCP/UI; отдельные web_search и document tools остаются; старые строки запусков архивируются. Runtime/API/MCP/UI removal deployed 2026-11-25; archive contains 4 prior runs; isolated browser/SQLite/PostgreSQL acceptance passed 2026-11-26 (mock LLM/search, no production auth changes).
 
 - **033-maintenance-alignment** — сопровождение, выравнивание модели/зависимостей и выделение regenerate; принята и выпущена 2026-11-26; доказательства в tasks.md.
+
+- **034-image-generation-ux** — [spec](034-image-generation-ux/spec.md): активное превью вверху, очистка старого кадра, номера результатов, переход к генерации и предложение img2img; приёмка в tasks.md.

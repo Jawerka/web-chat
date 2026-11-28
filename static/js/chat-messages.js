@@ -139,6 +139,7 @@
       <div class="message-status-copy">
         <span class="message-status-text"></span>
         <span class="message-status-detail"></span>
+        <span class="message-status-results hidden"></span>
       </div>
       <span class="message-status-percent" aria-hidden="true"></span>
     </div>
@@ -344,6 +345,7 @@
     const hasContent = Boolean(bubble?.textContent?.trim());
     const hasImages = Boolean(grid?.children?.length);
     const hasReasoning = Boolean(el.querySelector('.message-reasoning'));
+    if (grid) numberImageFrames(grid);
     el.classList.toggle('has-content', hasContent);
     el.classList.toggle('has-images', hasImages);
     el.classList.toggle('has-reasoning', hasReasoning);
@@ -364,7 +366,8 @@
       el.insertAdjacentHTML('beforeend', MESSAGE_STATUS_HTML);
     }
     const status = el.querySelector('.message-status');
-    el.append(bubble, images, status);
+    el.prepend(status);
+    el.append(bubble, images);
     return el;
   }
 
@@ -377,7 +380,11 @@
     const existingReasoning = el.querySelector(':scope > .message-reasoning');
     if (reasoningBlock) {
       if (existingReasoning) existingReasoning.replaceWith(reasoningBlock);
-      else el.insertBefore(reasoningBlock, el.firstChild);
+      else {
+        const status = el.querySelector('.message-status');
+        if (status) status.after(reasoningBlock);
+        else el.prepend(reasoningBlock);
+      }
     } else if (existingReasoning) {
       existingReasoning.remove();
     }
@@ -1109,7 +1116,16 @@
       if (frame !== cursor) grid.insertBefore(frame, cursor);
       cursor = frame.nextElementSibling;
     }
+    numberImageFrames(grid);
     return unique.length;
+  }
+
+  function numberImageFrames(grid) {
+    [...grid.children].forEach((frame, index) => {
+      frame.dataset.imageNumber = String(index + 1);
+      const img = frame.querySelector('img');
+      if (img) img.alt = `Изображение ${index + 1}`;
+    });
   }
 
   function appendImagesToGrid(app, grid, urls) {
@@ -1120,6 +1136,7 @@
       grid.appendChild(createImage(app, resolved));
       added += 1;
     }
+    numberImageFrames(grid);
     return added;
   }
 

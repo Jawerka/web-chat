@@ -556,6 +556,7 @@
       app.pendingAttachments = app.pendingAttachments.filter((a) => a.id !== att.id);
       chip.remove();
       if (!app.pendingAttachments.length) {
+        app.$.attachmentStrip.querySelector('.img2img-preset-offer')?.remove();
         app.$.attachmentStrip.classList.add('hidden');
       }
       saveDraft(app, app.currentConvId);

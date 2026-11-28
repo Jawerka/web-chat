@@ -382,7 +382,15 @@ class ChatApp {
     });
     WebChatScroll.chatHistoryScrollEl(this)
       ?.addEventListener('scroll', () => this._onChatScroll());
-    this.$.scrollBtn.addEventListener('click', () => this.scrollToBottom(true));
+    this.$.scrollBtn.addEventListener('click', () => {
+      const status = this._activeGenerationStatus();
+      if (status) {
+        this._generationFollow = true;
+        this._scrollToGeneration(status);
+      } else {
+        this.scrollToBottom(true);
+      }
+    });
     this._bindMessageImageActions();
 
     let convTooltipResizeTimer;
@@ -1676,7 +1684,9 @@ class ChatApp {
       const body = document.createElement('pre');
       body.className = 'message-reasoning-body';
       details.append(summary, body);
-      this.streamEl.insertBefore(details, this.streamEl.firstChild);
+      const status = this.streamEl.querySelector('.message-status');
+      if (status) status.after(details);
+      else this.streamEl.prepend(details);
     }
     return details.querySelector('.message-reasoning-body');
   }
@@ -1694,6 +1704,8 @@ class ChatApp {
     if (!this._ensureStreamTarget() || !this.streamImagesEl) return;
     const added = this._appendImagesToGrid(this.streamImagesEl, urls);
     if (added > 0) {
+      this._setStatusPreview(this.streamEl.querySelector('.message-status'), null);
+      this._syncGenerationResults();
       this._generationHadImages = true;
       // Пока ход ещё идёт, статус оставляем (SD batch / img2img): CSS умеет текст+картинки+progress.
       if (!this._generationResumeActive && !this.streaming) {
@@ -1706,7 +1718,9 @@ class ChatApp {
 
   onToolStart(name) {
     if (name === 'generate_image' || name === 'img2img' || name === 'upscale_images') {
+      this._generationFollow = Boolean(this._generationFollow || this._scrollStuckToBottom);
       this._generationHadImages = true;
+      this._setStatusPreview(this.streamEl?.querySelector('.message-status'), null);
     }
     this._ensureStreamTarget();
     const stage = name === 'upscale_images' ? 'sd_upscale' : (
@@ -1726,6 +1740,12 @@ class ChatApp {
   }
 
   onToolDone(name, summary, skipped = false) {
+    if (name === 'generate_image' || name === 'img2img' || name === 'upscale_images') {
+      this._setStatusPreview(this.streamEl?.querySelector('.message-status'), null);
+      if (!skipped && (this.streaming || this._generationResumeActive)) {
+        this.showProgress('Подготовка ответа…', { stage: 'llm_thinking' });
+      }
+    }
     if (skipped) {
       this._ensureStreamTarget();
       const toolLabels = window.TOOL_USER_LABELS || {};
@@ -2829,6 +2849,7 @@ class ChatApp {
       active?.classList.add('is-buffer');
       wrap.dataset.activePreviewIndex = String(nextIndex);
       wrap.dataset.pendingPreviewUrl = '';
+      this._scheduleScrollToBottom();
     };
     next.onerror = () => {
       if (wrap.dataset.previewRevision === String(revision)) {
@@ -2849,6 +2870,8 @@ class ChatApp {
     const detailEl = this.streamEl.querySelector('.message-status-detail');
     const percentEl = this.streamEl.querySelector('.message-status-percent');
     if (!status || !labelEl) return;
+    this.streamEl.prepend(status);
+    this._syncGenerationResults();
 
     const resolvedLabel = this._resolveProgressLabel(text, opts);
     const detail = (opts.detail || '').trim();
@@ -2888,7 +2911,9 @@ class ChatApp {
       }
     }
 
-    if (opts.preview) {
+    if (opts.stage && !['sd_render', 'sd_upscale'].includes(opts.stage)) {
+      this._setStatusPreview(status, null);
+    } else if (opts.preview) {
       this._setStatusPreview(status, opts.preview);
     }
 
@@ -2899,6 +2924,20 @@ class ChatApp {
       status.dataset.stage = opts.stage;
     }
     this._scheduleScrollToBottomIfStreamGrew(prevHeight);
+  }
+
+  _syncGenerationResults() {
+    const count = this.streamImagesEl?.children.length || 0;
+    const label = this.streamEl?.querySelector('.message-status-results');
+    if (!label) return;
+    label.textContent = count ? `Готово изображений: ${count}` : '';
+    label.classList.toggle('hidden', count === 0);
+  }
+
+  _activeGenerationStatus() {
+    if (!(this.streaming || this._generationResumeActive)) return null;
+    const status = this.streamEl?.querySelector('.message-status:not(.hidden)');
+    return status && ['sd_render', 'sd_upscale'].includes(status.dataset.stage) ? status : null;
   }
 
   _streamBubbleHasBody() {
@@ -2943,6 +2982,12 @@ class ChatApp {
   }
 
   _onChatScroll() {
+    const scrollEl = WebChatScroll.chatHistoryScrollEl(this);
+    if (this._generationFollow && Math.abs(scrollEl.scrollTop - this._generationFollowScrollTop) < 2) {
+      this._updateScrollBtn();
+      return;
+    }
+    this._generationFollow = false;
     const dist = this._distanceFromBottom();
     if (dist <= SCROLL_STICKY_PX) {
       this._scrollStuckToBottom = true;
@@ -2964,7 +3009,9 @@ class ChatApp {
     if (this._scrollRaf != null) return;
     this._scrollRaf = requestAnimationFrame(() => {
       this._scrollRaf = null;
-      this.scrollToBottom(force);
+      const status = this._activeGenerationStatus();
+      if (!force && this._generationFollow && status) this._scrollToGeneration(status);
+      else this.scrollToBottom(force);
     });
   }
 
@@ -2973,6 +3020,7 @@ class ChatApp {
     if (!el) return;
     const dist = this._distanceFromBottom(el);
     if (force) {
+      this._generationFollow = false;
       this._scrollStuckToBottom = true;
       el.scrollTop = el.scrollHeight;
     } else if (dist <= SCROLL_FOLLOW_PX) {
@@ -2990,13 +3038,28 @@ class ChatApp {
   _updateScrollBtn() {
     const el = WebChatScroll.chatHistoryScrollEl(this);
     const dist = this._distanceFromBottom(el);
-    const show = dist > SCROLL_STICKY_PX;
+    const status = this._activeGenerationStatus();
+    const bounds = status?.getBoundingClientRect();
+    const viewport = el?.getBoundingClientRect();
+    const activeOutside = bounds && viewport && (bounds.top < viewport.top || bounds.top >= viewport.bottom);
+    const show = dist > SCROLL_STICKY_PX || activeOutside;
     this.$.scrollBtn.classList.toggle('visible', show);
+    this.$.scrollBtn.setAttribute('aria-label', status ? 'К текущей генерации' : 'Вниз');
     if (show) {
-      this.$.scrollBtn.title = this._scrollStuckToBottom
+      this.$.scrollBtn.title = status ? 'К текущей генерации' : this._scrollStuckToBottom
         ? 'Вниз'
         : 'Вниз (следовать за новыми сообщениями)';
     }
+  }
+
+  _scrollToGeneration(status) {
+    const el = WebChatScroll.chatHistoryScrollEl(this);
+    if (!el || !status) return;
+    const target = el.scrollTop + status.getBoundingClientRect().top - el.getBoundingClientRect().top;
+    this._generationFollowScrollTop = Math.max(0, Math.min(target, el.scrollHeight - el.clientHeight));
+    this._scrollStuckToBottom = false;
+    el.scrollTop = this._generationFollowScrollTop;
+    this._updateScrollBtn();
   }
 
   async attachImageUrlToComposer(url, btn = null, { closeLightbox = false } = {}) {
@@ -3017,15 +3080,37 @@ class ChatApp {
       if (!res.ok) throw new Error('Не удалось загрузить изображение');
       const blob = await res.blob();
       const mime = blob.type && blob.type.startsWith('image/') ? blob.type : 'image/png';
-      const file = new File([blob], WebChatLightbox.filenameFromUrl(resolved), { type: mime });
+      const sourceImage = [...this.$.chatMessages.querySelectorAll('.message-image-frame')]
+        .find((frame) => WebChatMessages.imageUrlKey(frame.dataset.fullUrl) === key);
+      const number = sourceImage?.dataset.imageNumber;
+      const extension = ({ 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' })[mime] || 'png';
+      const filename = number ? `Изображение ${number}.${extension}` : WebChatLightbox.filenameFromUrl(resolved);
+      const file = new File([blob], filename, { type: mime });
       await WebChatComposer.uploadFiles(this, [file]);
       if (closeLightbox) WebChatLightbox.close(this);
       this.$.userInput?.focus();
+      this._offerImg2imgPreset();
     } catch (err) {
       this.showError(err.message || 'Ошибка прикрепления');
     } finally {
       if (btn) btn.disabled = false;
     }
+  }
+
+  _offerImg2imgPreset() {
+    const select = this.$.chatPresetSelect;
+    const preset = [...(select?.options || [])].find((option) => option.textContent.trim().toLowerCase() === 'img2img');
+    if (!preset || select.value === preset.value || this.$.attachmentStrip.querySelector('.img2img-preset-offer')) return;
+    const offer = document.createElement('button');
+    offer.type = 'button';
+    offer.className = 'attachment-chip img2img-preset-offer';
+    offer.textContent = 'Редактировать в img2img';
+    offer.addEventListener('click', () => {
+      select.value = preset.value;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+      offer.remove();
+    });
+    this.$.attachmentStrip.appendChild(offer);
   }
 
   openLightbox(url) {
