@@ -59,9 +59,10 @@ def invalidate_sd_backend_cache(base_url: str | None = None) -> None:
 
 
 def checkpoint_looks_like_anima(checkpoint: str) -> bool:
-    """Имя чекпоинта указывает на anima/Qwen (без учёта регистра)."""
+    """Имена Anima/Qwen и семейство NovaFurryAM (не NovaFurryXL)."""
     ck = (checkpoint or "").casefold()
-    return "anima" in ck or "qwen" in ck
+    compact = ck.replace("_", "").replace("-", "").replace(" ", "")
+    return "anima" in ck or "qwen" in ck or "novafurryam" in compact
 
 
 def _resolve_preset(

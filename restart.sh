@@ -9,18 +9,18 @@
 #   ./restart.sh --help
 #
 # Переменные (опционально, иначе из .env):
-#   WEB_CHAT_BASE_URL         — health и DELETE /api/logs
+#   WEB_CHAT_BASE_URL         — health-check URL
 #   WEB_CHAT_PORT             — HTTP (WEB_PORT в .env)
 #   WEB_CHAT_SERVICE          — web-chat.service
 #   WEB_CHAT_CLEANUP_TIMER    — web-chat-cleanup.timer
 #   WEB_CHAT_CLEANUP_SERVICE  — web-chat-cleanup.service (разовый запуск: RUN_CLEANUP=1)
 #   WEB_CHAT_POSTGRES_UNIT    — postgresql@16-main.service (авто, если не задан)
 #   WEB_CHAT_NGINX_UNIT       — nginx.service (только reload, если юнит есть)
-#   SKIP_API_LOG_CLEAR=1      — не вызывать DELETE /api/logs
 #   SKIP_SYSTEMD=1            — режим dev (uvicorn)
 #   SKIP_NGINX_RELOAD=1       — не делать nginx -s reload
 #   RUN_CLEANUP=1             — после restart: systemctl start web-chat-cleanup.service
-#   CLEAR_FILES_DIR           — $ROOT/logs/*.log
+#   CLEAR_LOGS_ON_RESTART=1   — явно удалить локальные файлы $ROOT/logs/*.log
+#   CLEAR_FILES_DIR           — каталог локальных логов
 #   VACUUM_SYSTEMD_JOURNAL=1  — journalctl --vacuum-time
 #   JOURNAL_VACUUM_TIME       — по умолчанию 7d
 #
@@ -105,19 +105,6 @@ run_hook() {
     "$hook"
   elif [[ -f "$hook" ]]; then
     warn "$hook существует, но не исполняемый — chmod +x $hook"
-  fi
-}
-
-clear_api_log_buffer() {
-  if [[ "${SKIP_API_LOG_CLEAR:-0}" == "1" ]]; then
-    info "пропуск DELETE /api/logs (SKIP_API_LOG_CLEAR=1)"
-    return 0
-  fi
-  local url="${WEB_CHAT_BASE_URL%/}/api/logs"
-  if curl -sf -o /dev/null -X DELETE "$url" 2>/dev/null; then
-    info "очищен кольцевой буфер журнала (DELETE $url)"
-  else
-    warn "не удалось вызвать DELETE $url (сервис выключен или недоступен)"
   fi
 }
 
@@ -347,8 +334,11 @@ cmd_status() {
 
 cmd_restart() {
   info "корень проекта: $ROOT"
-  clear_api_log_buffer
-  clear_local_log_files
+  if [[ "${CLEAR_LOGS_ON_RESTART:-0}" == "1" ]]; then
+    clear_local_log_files
+  else
+    info "сохранение журналов включено (CLEAR_LOGS_ON_RESTART=1 для очистки)"
+  fi
   vacuum_journal_if_requested
   restart_systemd_stack
   run_hook

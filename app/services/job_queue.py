@@ -25,6 +25,10 @@ class ShutdownInProgress(Exception):
     """Очередь остановлена либо прежняя физическая работа ещё не завершилась."""
 
 
+class QueueCapacityExceeded(Exception):
+    """Очередь достигла максимального числа ожидающих задач."""
+
+
 @dataclass
 class _Job:
     fn: Callable[..., T]
@@ -39,8 +43,12 @@ class _Job:
 class HeavyJobQueue:
     """asyncio-очередь с выделенным пулом и ограниченной остановкой ожиданий."""
 
-    def __init__(self, workers: int) -> None:
+    def __init__(self, workers: int, max_pending: int | None = None) -> None:
         self._workers = max(1, workers)
+        self._max_pending = max(
+            1,
+            settings.job_queue_max_pending if max_pending is None else max_pending,
+        )
         self._queue: asyncio.Queue[_Job[Any] | None] = asyncio.Queue()
         self._executor: ThreadPoolExecutor | None = None
         self._worker_tasks: list[asyncio.Task[None]] = []
@@ -207,6 +215,7 @@ class HeavyJobQueue:
             "state": state,
             "accepting": not self._shutting_down,
             "configured_workers": self._workers,
+            "max_pending": self._max_pending,
             "live_workers": sum(not task.done() for task in self._worker_tasks),
             "busy_workers": len(active),
             "pending": len(pending),
@@ -231,6 +240,15 @@ class HeavyJobQueue:
         await self._ensure_started()
         if cancel_event is not None and cancel_event.is_set():
             raise JobCancelled()
+        if self.pending_count >= self._max_pending:
+            logger.warning(
+                "HeavyJobQueue capacity reached: pending=%d limit=%d",
+                self.pending_count,
+                self._max_pending,
+            )
+            raise QueueCapacityExceeded(
+                f"Очередь занята: ожидают {self.pending_count} задач. Попробуйте позже."
+            )
         future = asyncio.get_running_loop().create_future()
         job = _Job(fn, args, kwargs, cancel_event, future)
         self._pending_jobs[id(job)] = job

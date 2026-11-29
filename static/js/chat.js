@@ -48,6 +48,7 @@ class ChatApp {
     this._pendingDeleteMessageId = null;
     this._pendingDeleteMessageBtn = null;
     this._pendingDeleteMessageRole = null;
+    this._pendingMessageUndo = null;
     this._deletingConvIds = new Set();
     this._scrollStuckToBottom = true;
     this._lightboxUrls = [];
@@ -121,6 +122,13 @@ class ChatApp {
       convSidebar: document.getElementById('conv-sidebar'),
       convSidebarSheet: document.querySelector('.conv-sidebar-sheet'),
       chatPanel: document.querySelector('.chat-panel'),
+      editModeBanner: document.getElementById('edit-mode-banner'),
+      editModeLabel: document.getElementById('edit-mode-label'),
+      editModeCancel: document.getElementById('edit-mode-cancel'),
+      sidebarMoreBtn: document.getElementById('sidebar-more-btn'),
+      sidebarMoreMenu: document.getElementById('sidebar-more-menu'),
+      mobileChatTitle: document.getElementById('mobile-chat-title'),
+      mobileConvMenu: document.getElementById('mobile-conv-menu'),
       floatingSettings: document.getElementById('floating-settings'),
       settingsPanel: document.getElementById('settings-panel'),
       logsPanel: document.getElementById('logs-panel'),
@@ -186,10 +194,15 @@ class ChatApp {
       lightboxSave: document.getElementById('lightbox-save'),
       lightboxFavorite: document.getElementById('lightbox-favorite'),
       lightboxPromote: document.getElementById('lightbox-promote'),
+      lightboxParameters: document.getElementById('lightbox-parameters'),
+      lightboxParametersPanel: document.getElementById('lightbox-parameters-panel'),
+      lightboxParametersContent: document.getElementById('lightbox-parameters-content'),
+      lightboxCopySeed: document.getElementById('lightbox-copy-seed'),
       lightboxOpenSd: document.getElementById('lightbox-open-sd'),
       lightboxAttachCurrent: document.getElementById('lightbox-attach-current'),
       themeToggle: document.getElementById('theme-toggle'),
       themeToggleLabel: document.getElementById('theme-toggle-label'),
+      themeSelect: document.getElementById('theme-select'),
       llmBaseUrlInput: document.getElementById('llm-base-url-input'),
       llmModelInput: document.getElementById('llm-model-input'),
       llmModelWarning: document.getElementById('llm-model-warning'),
@@ -306,6 +319,34 @@ class ChatApp {
     this._bindSidebarSwipeGestures();
 
     this.$.settingsBtn?.addEventListener('click', () => this.showPanel('settings'));
+    this.$.editModeCancel?.addEventListener('click', () => {
+      this._cancelMessageEdit();
+      this.$.userInput?.focus();
+    });
+    this.$.sidebarMoreBtn?.addEventListener('click', () => {
+      const open = this.$.sidebarMoreMenu?.classList.contains('hidden');
+      this.$.sidebarMoreMenu?.classList.toggle('hidden', !open);
+      this.$.sidebarMoreBtn.setAttribute('aria-expanded', String(Boolean(open)));
+      if (open) this.$.sidebarMoreMenu?.querySelector('[role="menuitem"]')?.focus();
+    });
+    this.$.sidebarMoreMenu?.addEventListener('keydown', (event) => {
+      const items = [...this.$.sidebarMoreMenu.querySelectorAll('[role="menuitem"]')];
+      const current = items.indexOf(document.activeElement);
+      let next = null;
+      if (event.key === 'ArrowDown') next = (current + 1 + items.length) % items.length;
+      else if (event.key === 'ArrowUp') next = (current - 1 + items.length) % items.length;
+      else if (event.key === 'Home') next = 0;
+      else if (event.key === 'End') next = items.length - 1;
+      if (next === null || !items.length) return;
+      event.preventDefault();
+      items[next].focus();
+    });
+    document.addEventListener('click', (event) => {
+      if (this.$.sidebarMoreMenu?.classList.contains('hidden')) return;
+      if (this.$.sidebarMoreMenu?.contains(event.target) || this.$.sidebarMoreBtn?.contains(event.target)) return;
+      this.$.sidebarMoreMenu.classList.add('hidden');
+      this.$.sidebarMoreBtn?.setAttribute('aria-expanded', 'false');
+    });
     WebChatAuth.bindEvents(this);
     this.$.macroInsertBtn?.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -338,8 +379,22 @@ class ChatApp {
       this.promptMacros.closePicker();
     });
     document.getElementById('settings-close')?.addEventListener('click', () => this.showPanel('main'));
+    this.$.settingsPanel?.querySelectorAll('[data-settings-target]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const target = document.getElementById(button.dataset.settingsTarget);
+        if (!target || target.classList.contains('hidden')) return;
+        const scroller = target.closest('.settings-content');
+        if (scroller) scroller.scrollTo({
+          top: scroller.scrollTop + target.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 16,
+          behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+        });
+        target.setAttribute('tabindex', '-1');
+        target.focus({ preventScroll: true });
+      });
+    });
     document.getElementById('logs-close')?.addEventListener('click', () => this.closeLogsPanel());
     this.$.themeToggle?.addEventListener('click', () => WebChatAppearance.toggleTheme(this));
+    this.$.themeSelect?.addEventListener('change', () => WebChatAppearance.setTheme(this, this.$.themeSelect.value));
     this.$.llmModelInput?.addEventListener('change', () => this._saveModelOverride());
     this.$.sdModelRefreshBtn?.addEventListener('click', () => {
       void this.loadSdModelInfo();
@@ -404,6 +459,12 @@ class ChatApp {
     document.addEventListener('keydown', (e) => {
       if (WebChatLightbox.onDocumentKeydown(this, e)) return;
       if (e.key === 'Escape') {
+        if (!this.$.sidebarMoreMenu?.classList.contains('hidden')) {
+          this.$.sidebarMoreMenu.classList.add('hidden');
+          this.$.sidebarMoreBtn?.setAttribute('aria-expanded', 'false');
+          this.$.sidebarMoreBtn?.focus();
+          return;
+        }
         if (this._isLogsPanelOpen()
           || !this.$.settingsPanel?.classList.contains('hidden')) {
           this.showPanel('main');
@@ -474,6 +535,7 @@ class ChatApp {
    * @param {'main'|'settings'|'logs'} panelName
    */
   showPanel(panelName) {
+    const wasSettings = !this.$.settingsPanel?.classList.contains('hidden');
     this.$.settingsPanel?.classList.add('hidden');
     this.$.logsPanel?.classList.add('hidden');
     if (panelName === 'settings') {
@@ -483,11 +545,17 @@ class ChatApp {
       window.TaskNotifications?.updateSettingsUi?.(this.$.settingsPanel);
       void WebChatAuth.refreshAdminUsersList(this);
       this.closeSidebar();
+      document.getElementById('settings-close')?.focus();
+      this.$.settingsPanel?.querySelectorAll('[data-settings-target]').forEach((button) => {
+        const target = document.getElementById(button.dataset.settingsTarget);
+        button.hidden = !target || target.classList.contains('hidden');
+      });
     } else if (panelName === 'logs') {
       this.$.logsPanel?.classList.remove('hidden');
       this.closeSidebar();
     } else {
       this._stopLogsLiveUpdate();
+      if (wasSettings) document.getElementById('settings-btn')?.focus();
     }
   }
 
@@ -699,13 +767,14 @@ class ChatApp {
       try { sessionStorage.removeItem('webchat_pending_send_v1'); } catch { /* ignore */ }
       if (this.currentConvId) WebChatComposer.clearDraft(this, this.currentConvId);
     }
+    const userMessageId = msg?.user_message_id;
+    if (userMessageId) this._lastGenerationUserMessageId = userMessageId;
     if (this._regenerating) {
       this._awaitingGenerationAck = false;
       return;
     }
     this._awaitingGenerationAck = false;
     this._retryingPendingSend = false;
-    const userMessageId = msg?.user_message_id;
     if (!userMessageId) return;
     const rows = this.$.chatMessages.querySelectorAll('.message-row.user:not([data-message-id])');
     const last = rows[rows.length - 1];
@@ -1198,11 +1267,15 @@ class ChatApp {
       ? this.currentConvId
       : null;
     this.currentConvId = id;
+    const selectionRevision = this._conversationSelectionRevision = (this._conversationSelectionRevision || 0) + 1;
+    const selectionIsCurrent = () => this.currentConvId === id && this._conversationSelectionRevision === selectionRevision;
     localStorage.setItem('webchat_conv_id', id);
 
     this._beginConvSwitchOverlay();
     try {
-      this.currentConv = await this._fetchConversationMeta(id, opts);
+      const conversation = await this._fetchConversationMeta(id, opts);
+      if (!selectionIsCurrent()) return;
+      this.currentConv = conversation;
 
       this._setSettingsChatTitle(this.currentConv.title);
       this.populateConvPresetSelect(this.currentConv.preset_id);
@@ -1236,6 +1309,7 @@ class ChatApp {
       } catch (err) {
         this.log?.warn('chat', err.message || 'generation-status');
       }
+      if (!selectionIsCurrent()) return;
       const loadOpts = {
         activeStreamingId: generationStatus?.streaming_message_id || null,
       };
@@ -1247,6 +1321,7 @@ class ChatApp {
             preserveScroll: false,
             ...loadOpts,
           });
+          if (!selectionIsCurrent()) return;
           this._highlightMessage(scrollToMessageId);
         } else {
           const scrollEntry = this._getScrollPositionEntry(id);
@@ -1262,7 +1337,9 @@ class ChatApp {
           });
         }
 
+        if (!selectionIsCurrent()) return;
         await this._resumeOngoingGeneration(generationStatus || {});
+        if (!selectionIsCurrent()) return;
         const serverRestored = WebChatComposer.restoreServerDraft(this, this.currentConv);
         if (!serverRestored) {
           WebChatComposer.restoreDraft(this, id);
@@ -1270,11 +1347,13 @@ class ChatApp {
         }
         this.renderConvList();
       } catch (err) {
+        if (!selectionIsCurrent()) return;
         this.showError(err.message || 'Не удалось загрузить беседу');
         this.log?.error('chat', err.message || 'selectConversation failed');
       }
       WebChatComposer.syncSendState(this);
     } catch (err) {
+      if (!selectionIsCurrent()) return;
       if (prevConvId && prevConvId !== id) {
         this.currentConvId = prevConvId;
         localStorage.setItem('webchat_conv_id', prevConvId);
@@ -1295,7 +1374,7 @@ class ChatApp {
       );
       this.log?.error('chat', err.message || 'selectConversation failed');
     } finally {
-      this._endConvSwitchOverlay();
+      if (this._conversationSelectionRevision === selectionRevision) this._endConvSwitchOverlay();
     }
   }
 
@@ -1483,7 +1562,7 @@ class ChatApp {
       onTextDelta: (chunk) => this.onTextDelta(chunk),
       onReasoningDelta: (chunk) => this.onReasoningDelta(chunk),
       onImages: (urls) => this.onImages(urls),
-      onToolStart: (name) => this.onToolStart(name),
+      onToolStart: (name, args) => this.onToolStart(name, args),
       onToolDone: (name, summary, skipped) => this.onToolDone(name, summary, skipped),
       onProgress: (msg) => this.onProgress(msg),
       onGenerationUpdate: (msg) => this.onGenerationUpdate(msg),
@@ -1586,7 +1665,10 @@ class ChatApp {
         await this._runRegenerate(messageId, { nestedFromSend: true });
       } else if (row) {
         const mb = row.querySelector('.message-bubble');
-        if (mb) mb.innerHTML = formatMarkdown(text);
+        if (mb) {
+          mb.innerHTML = formatMarkdown(text);
+          if (typeof enhanceCodeCopyButtons === 'function') enhanceCodeCopyButtons(mb);
+        }
       }
     } catch (err) {
       this.showError(err.message);
@@ -1608,6 +1690,7 @@ class ChatApp {
     this.editingRole = null;
     this._editComposerBackup = null;
     this.$.userInput.placeholder = this._inputPlaceholderDefault;
+    this.$.editModeBanner?.classList.add('hidden');
   }
 
   _cancelMessageEdit() {
@@ -1680,7 +1763,8 @@ class ChatApp {
       details.className = 'message-reasoning';
       const summary = document.createElement('summary');
       summary.className = 'message-reasoning-summary';
-      summary.textContent = 'Размышления модели';
+      summary.textContent = '';
+      summary.setAttribute('aria-label', 'Модель готовит ответ');
       const body = document.createElement('pre');
       body.className = 'message-reasoning-body';
       details.append(summary, body);
@@ -1691,10 +1775,33 @@ class ChatApp {
     return details.querySelector('.message-reasoning-body');
   }
 
+  _setStreamThinking(active) {
+    if (!this.streamEl) return;
+    const body = this._ensureStreamReasoningShell();
+    const details = this.streamEl.querySelector(':scope > .message-reasoning');
+    const summary = details?.querySelector('.message-reasoning-summary');
+    if (!body || !details || !summary) return;
+    const hasReasoning = Boolean(body.textContent.trim());
+    if (active) {
+      details.classList.add('is-thinking');
+      summary.textContent = hasReasoning ? 'Размышляю…' : '';
+      summary.setAttribute('aria-label', hasReasoning ? 'Размышляю' : 'Модель готовит ответ');
+      details.setAttribute('aria-busy', 'true');
+    } else if (hasReasoning) {
+      details.classList.remove('is-thinking');
+      summary.textContent = 'Размышления модели';
+      summary.setAttribute('aria-label', 'Размышления модели');
+      details.removeAttribute('aria-busy');
+    } else {
+      details.remove();
+    }
+  }
+
   _renderStreamReasoning(text) {
     const pre = this._ensureStreamReasoningShell();
     if (!pre) return;
     pre.textContent = text || '';
+    this._setStreamThinking(Boolean(this.streaming || this._generationResumeActive));
     this._syncAssistantLayoutClasses(this.streamEl);
   }
 
@@ -1704,7 +1811,6 @@ class ChatApp {
     if (!this._ensureStreamTarget() || !this.streamImagesEl) return;
     const added = this._appendImagesToGrid(this.streamImagesEl, urls);
     if (added > 0) {
-      this._setStatusPreview(this.streamEl.querySelector('.message-status'), null);
       this._syncGenerationResults();
       this._generationHadImages = true;
       // Пока ход ещё идёт, статус оставляем (SD batch / img2img): CSS умеет текст+картинки+progress.
@@ -1713,16 +1819,123 @@ class ChatApp {
       }
       this._syncAssistantLayoutClasses(this.streamEl);
     }
+    this._refreshGenerationSlot();
     this._scheduleScrollToBottom();
   }
 
-  onToolStart(name) {
+  _generationImageFrameCount() {
+    if (!this.streamImagesEl) return 0;
+    if (typeof this.streamImagesEl.querySelectorAll !== 'function') {
+      return this.streamImagesEl.children?.length || 0;
+    }
+    return this.streamImagesEl.querySelectorAll(':scope > .message-image-frame').length;
+  }
+
+  _removeGenerationSlot() {
+    if (typeof this.streamImagesEl?.querySelector !== 'function') return;
+    this.streamImagesEl.querySelector(':scope > .message-generation-slot')?.remove();
+  }
+
+  _refreshGenerationSlot() {
+    const expected = Number(this._generationExpectedCount || 0);
+    if (!this.streamImagesEl || expected <= 0) return;
+    const completed = Math.max(
+      0,
+      this._generationImageFrameCount() - Number(this._generationStartImageCount || 0),
+    );
+    if (completed >= expected) {
+      this._removeGenerationSlot();
+      return;
+    }
+    let slot = this.streamImagesEl.querySelector(':scope > .message-generation-slot');
+    if (!slot) {
+      slot = document.createElement('div');
+      slot.className = 'message-generation-slot';
+      slot.setAttribute('role', 'group');
+      slot.style.setProperty('--generation-aspect', String(this._generationAspectRatio || 1));
+      const preview = document.createElement('img');
+      preview.className = 'message-generation-slot-preview';
+      preview.alt = '';
+      preview.hidden = true;
+      const label = document.createElement('span');
+      label.className = 'message-generation-slot-label';
+      slot.append(preview, label);
+      this.streamImagesEl.appendChild(slot);
+    }
+    const label = slot.querySelector('.message-generation-slot-label');
+    const frameNumber = completed + 1;
+    if (label) label.textContent = `Изображение ${frameNumber} из ${expected}`;
+    slot.setAttribute('aria-label', `Создаётся изображение ${frameNumber} из ${expected}`);
+  }
+
+  _setGenerationSlotPreview(previewUrl) {
+    const img = this.streamImagesEl?.querySelector(
+      ':scope > .message-generation-slot .message-generation-slot-preview',
+    );
+    if (!img || !previewUrl) return false;
+    img.src = previewUrl;
+    img.hidden = false;
+    this._setStatusPreview(this.streamEl?.querySelector?.('.message-status'), null);
+    return true;
+  }
+
+  _clearGenerationSlotPreview() {
+    const img = this.streamImagesEl?.querySelector(
+      ':scope > .message-generation-slot .message-generation-slot-preview',
+    );
+    if (!img) return;
+    img.removeAttribute('src');
+    img.hidden = true;
+  }
+
+  _showGenerationError(summary) {
+    const slot = this.streamImagesEl?.querySelector(':scope > .message-generation-slot');
+    if (!slot) return;
+    slot.classList.add('is-error');
+    slot.querySelector('.message-generation-slot-preview')?.remove();
+    const label = slot.querySelector('.message-generation-slot-label');
+    if (label) label.textContent = (summary || 'Не удалось создать изображение').trim();
+    slot.setAttribute('aria-label', 'Ошибка генерации изображения');
+    const retry = document.createElement('button');
+    retry.type = 'button';
+    retry.className = 'message-generation-retry';
+    retry.textContent = 'Повторить';
+    retry.addEventListener('click', () => {
+      const messageId = this._lastGenerationUserMessageId;
+      if (messageId) void this.regenerateMessage(messageId);
+      else this.showError('Не удалось найти исходное сообщение для повтора.', 5000);
+    });
+    slot.appendChild(retry);
+  }
+
+  onToolStart(name, args = {}) {
     if (name === 'generate_image' || name === 'img2img' || name === 'upscale_images') {
       this._generationFollow = Boolean(this._generationFollow || this._scrollStuckToBottom);
       this._generationHadImages = true;
       this._setStatusPreview(this.streamEl?.querySelector('.message-status'), null);
     }
     this._ensureStreamTarget();
+    if (name === 'generate_image' || name === 'img2img') {
+      this._removeGenerationSlot();
+      this._generationToolName = name;
+      this._generationStartImageCount = this._generationImageFrameCount();
+      const rawCount = name === 'generate_image'
+        ? Number(args?.count || 1)
+        : (Array.isArray(args?.denoising_strengths) && args.denoising_strengths.length
+          ? args.denoising_strengths.length
+          : 1);
+      const imageLimit = Number(this.config?.max_generated_images_per_turn || 10);
+      this._generationExpectedCount = Math.max(
+        1,
+        Math.min(imageLimit, Math.trunc(rawCount || 1)),
+      );
+      this._generationLastProgressStep = null;
+      this._generationLastProgressPercent = null;
+      const width = Number(args?.width || 1);
+      const height = Number(args?.height || 1);
+      this._generationAspectRatio = Math.max(0.5, Math.min(2, width / height));
+      this._refreshGenerationSlot();
+    }
     const stage = name === 'upscale_images' ? 'sd_upscale' : (
       name === 'generate_image' || name === 'img2img' ? 'sd_render' : (
         name === 'extract_text' ? 'doc_read' : (
@@ -1740,6 +1953,13 @@ class ChatApp {
   }
 
   onToolDone(name, summary, skipped = false) {
+    if (name === 'generate_image' || name === 'img2img') {
+      const failure = /ошибка|не удалось|недоступен|превышено|не вернул|error/i
+        .test(String(summary || ''));
+      if (failure) this._showGenerationError(summary);
+      else this._removeGenerationSlot();
+      this._generationExpectedCount = 0;
+    }
     if (name === 'generate_image' || name === 'img2img' || name === 'upscale_images') {
       this._setStatusPreview(this.streamEl?.querySelector('.message-status'), null);
       if (!skipped && (this.streaming || this._generationResumeActive)) {
@@ -1770,7 +1990,7 @@ class ChatApp {
       ? String(summary).trim()
       : '';
     const hasText = Boolean(this.streamText);
-    const hasImages = Boolean(this.streamImagesEl?.children.length);
+    const hasImages = Boolean(this._generationImageFrameCount());
     const liveTurn = Boolean(this.streaming || this._generationResumeActive);
 
     if (liveTurn) {
@@ -1800,12 +2020,40 @@ class ChatApp {
     if (msg.stage) {
       this._setUiActivityStage(msg.stage);
     }
+    let detail = msg.detail;
+    const hasSlot = Boolean(this.streamImagesEl?.querySelector('.message-generation-slot'));
+    if (
+      hasSlot
+      && msg.stage === 'sd_render'
+      && this._generationExpectedCount
+    ) {
+      const completed = Math.max(
+        0,
+        this._generationImageFrameCount() - Number(this._generationStartImageCount || 0),
+      );
+      const countLabel = `Изображение ${Math.min(completed + 1, this._generationExpectedCount)} из ${this._generationExpectedCount}`;
+      detail = [countLabel, detail].filter(Boolean).join(' · ');
+      const stepMatch = /(?:шаг|step)\s*(\d+)\s*(?:\/|из)\s*\d+/i.exec(String(msg.detail || ''));
+      const step = stepMatch ? Number(stepMatch[1]) : null;
+      const percent = typeof msg.percent === 'number' ? msg.percent : null;
+      const stepReset = step != null
+        && this._generationLastProgressStep != null
+        && step < this._generationLastProgressStep;
+      const percentReset = percent != null
+        && this._generationLastProgressPercent != null
+        && percent <= 2
+        && this._generationLastProgressPercent > 2;
+      if (stepReset || percentReset) this._clearGenerationSlotPreview();
+      if (step != null) this._generationLastProgressStep = step;
+      if (percent != null) this._generationLastProgressPercent = percent;
+    }
+    const previewInSlot = hasSlot && this._setGenerationSlotPreview(msg.preview);
     this.showProgress(msg.label, {
       stage: msg.stage,
       tool: msg.tool,
       percent: msg.percent,
-      detail: msg.detail,
-      preview: msg.preview,
+      detail,
+      preview: previewInSlot ? null : msg.preview,
     });
     this._scheduleScrollToBottomIfStreamGrew(prevHeight);
   }
@@ -1962,6 +2210,7 @@ class ChatApp {
     if (this.streamText && bubble) {
       const displayText = WebChatMessages.assistantDisplayText(this.streamText);
       bubble.innerHTML = formatMarkdown(displayText);
+      if (typeof enhanceCodeCopyButtons === 'function') enhanceCodeCopyButtons(bubble);
     }
     this._syncAssistantLayoutClasses(this.streamEl);
     WebChatComposer.syncSendState(this);
@@ -1998,6 +2247,7 @@ class ChatApp {
         percent: status.progress_percent,
         detail: status.progress_detail,
         tool: status.active_tool,
+        preview: status.progress_preview,
       });
       return;
     }
@@ -2281,6 +2531,7 @@ class ChatApp {
     const assistantMessageId = msg?.assistant_message_id;
     const conversationTitle = msg?.conversation_title;
     WebChatPreloadModels?.recordWarmedAt?.();
+    this._setStreamThinking(false);
     this._turnSettling = true;
     this._clearGenerationSyncTimer();
     this._generationResumeActive = false;
@@ -2561,6 +2812,10 @@ class ChatApp {
     this._turnSettling = false;
     this._setConvInProgress(false);
     this.streaming = false;
+    if (!this.streamImagesEl?.querySelector('.message-generation-slot.is-error')) {
+      this._removeGenerationSlot();
+    }
+    this._generationExpectedCount = 0;
     this._uiActivityStage = null;
     this._recomputeUiState();
     WebChatComposer.syncSendState(this);
@@ -2782,6 +3037,7 @@ class ChatApp {
       img.className = 'message-status-preview ' + (images.length ? 'is-buffer' : 'is-active');
       img.dataset.previewBuffer = String(images.length);
       img.alt = '';
+      img.setAttribute('aria-hidden', 'true');
       img.decoding = 'async';
       wrap.appendChild(img);
       images.push(img);
@@ -2803,6 +3059,7 @@ class ChatApp {
         img.onload = null;
         img.onerror = null;
         img.removeAttribute('src');
+        img.setAttribute('aria-hidden', 'true');
         img.classList.toggle('is-active', index === 0);
         img.classList.toggle('is-buffer', index !== 0);
       }
@@ -2828,7 +3085,8 @@ class ChatApp {
     const revision = Number(wrap.dataset.previewRevision || 0) + 1;
     wrap.dataset.previewRevision = String(revision);
     wrap.dataset.pendingPreviewUrl = url;
-    next.alt = 'Generation preview';
+    next.alt = 'Предпросмотр генерации';
+    next.setAttribute('aria-hidden', 'true');
     next.onload = async () => {
       try {
         await next.decode?.();
@@ -2845,6 +3103,8 @@ class ChatApp {
       }
       next.classList.remove('is-buffer');
       next.classList.add('is-active');
+      next.setAttribute('aria-hidden', 'false');
+      active?.setAttribute('aria-hidden', 'true');
       active?.classList.remove('is-active');
       active?.classList.add('is-buffer');
       wrap.dataset.activePreviewIndex = String(nextIndex);
@@ -2870,14 +3130,27 @@ class ChatApp {
     const detailEl = this.streamEl.querySelector('.message-status-detail');
     const percentEl = this.streamEl.querySelector('.message-status-percent');
     if (!status || !labelEl) return;
-    this.streamEl.prepend(status);
     this._syncGenerationResults();
+
+    const stage = opts.stage || '';
+    const silentLlmStage = ['llm_thinking', 'llm_typing', 'llm_tools'].includes(stage)
+      || text === 'Подготовка ответа…';
+    if (silentLlmStage) {
+      this._setStreamThinking(stage === 'llm_thinking');
+      this._setStatusPreview(status, null);
+      status.classList.add('hidden');
+      status.dataset.announcedStage = '';
+      this.streamEl.classList.remove('has-live-preview');
+      this._syncBusyWaitingClasses();
+      return;
+    }
+    this._setStreamThinking(false);
 
     const resolvedLabel = this._resolveProgressLabel(text, opts);
     const detail = (opts.detail || '').trim();
     const hasPercent = typeof opts.percent === 'number' && !Number.isNaN(opts.percent);
     const percentText = hasPercent ? `${Math.round(opts.percent)}%` : '';
-    const nextStage = opts.stage || '';
+    const nextStage = stage;
     const sameProgressSnapshot = (
       labelEl.textContent === resolvedLabel
       && (detailEl ? detailEl.textContent.trim() === detail : !detail)
@@ -2920,6 +3193,11 @@ class ChatApp {
     status.classList.remove('hidden');
     this.streamEl.classList.toggle('has-live-preview', status.classList.contains('has-preview'));
     this._syncBusyWaitingClasses();
+    if (opts.stage && status.dataset.announcedStage !== opts.stage) {
+      const announcement = status.querySelector('.message-status-announcement');
+      if (announcement) announcement.textContent = resolvedLabel;
+      status.dataset.announcedStage = opts.stage;
+    }
     if (opts.stage) {
       status.dataset.stage = opts.stage;
     }
@@ -2927,7 +3205,7 @@ class ChatApp {
   }
 
   _syncGenerationResults() {
-    const count = this.streamImagesEl?.children.length || 0;
+    const count = this._generationImageFrameCount();
     const label = this.streamEl?.querySelector('.message-status-results');
     if (!label) return;
     label.textContent = count ? `Готово изображений: ${count}` : '';
@@ -2968,6 +3246,7 @@ class ChatApp {
     if (!this.streamEl) return;
     const status = this.streamEl.querySelector('.message-status');
     if (status) this._setStatusPreview(status, null);
+    if (status) status.dataset.announcedStage = '';
     this.streamEl?.classList.remove('has-live-preview');
     status?.classList.add('hidden');
     this.streamEl.classList.remove('is-busy');
@@ -3076,17 +3355,47 @@ class ChatApp {
     }
     if (btn) btn.disabled = true;
     try {
-      const res = await fetch(resolved);
-      if (!res.ok) throw new Error('Не удалось загрузить изображение');
-      const blob = await res.blob();
-      const mime = blob.type && blob.type.startsWith('image/') ? blob.type : 'image/png';
       const sourceImage = [...this.$.chatMessages.querySelectorAll('.message-image-frame')]
         .find((frame) => WebChatMessages.imageUrlKey(frame.dataset.fullUrl) === key);
       const number = sourceImage?.dataset.imageNumber;
-      const extension = ({ 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' })[mime] || 'png';
-      const filename = number ? `Изображение ${number}.${extension}` : WebChatLightbox.filenameFromUrl(resolved);
-      const file = new File([blob], filename, { type: mime });
-      await WebChatComposer.uploadFiles(this, [file]);
+      const sourceRow = sourceImage?.closest('.message-row');
+      const answerNumber = sourceRow?.classList.contains('assistant')
+        ? [...this.$.chatMessages.querySelectorAll('.message-row.assistant')].indexOf(sourceRow) + 1
+        : null;
+      const target = parseMediaGalleryTarget(resolved);
+      if (target?.source === 'db') {
+        const res = await fetch('/api/upload/from-asset', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            asset_id: target.id,
+            conversation_id: this.currentConvId,
+            draft_id: WebChatComposer.getDraftId(this),
+            original_name: `Ответ ${answerNumber || 1} · Изображение ${number || 1}.png`,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          const detail = data?.detail;
+          throw new Error(typeof detail === 'string' ? detail : 'Не удалось прикрепить изображение');
+        }
+        const attachment = data?.attachments?.[0];
+        if (!attachment?.id) throw new Error('Сервер не вернул прикреплённое изображение');
+        if (!this.pendingAttachments.some((item) => item.id === attachment.id)) {
+          this.pendingAttachments.push(attachment);
+          WebChatComposer.renderAttachmentChip(this, attachment);
+          this.$.attachmentStrip.classList.remove('hidden');
+          WebChatComposer.saveDraft(this, this.currentConvId);
+        }
+      } else {
+        const res = await fetch(resolved);
+        if (!res.ok) throw new Error('Не удалось загрузить изображение');
+        const blob = await res.blob();
+        const mime = blob.type && blob.type.startsWith('image/') ? blob.type : 'image/png';
+        const extension = ({ 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' })[mime] || 'png';
+        const filename = number ? `Изображение ${number}.${extension}` : WebChatLightbox.filenameFromUrl(resolved);
+        await WebChatComposer.uploadFiles(this, [new File([blob], filename, { type: mime })]);
+      }
       if (closeLightbox) WebChatLightbox.close(this);
       this.$.userInput?.focus();
       this._offerImg2imgPreset();
@@ -3099,12 +3408,13 @@ class ChatApp {
 
   _offerImg2imgPreset() {
     const select = this.$.chatPresetSelect;
-    const preset = [...(select?.options || [])].find((option) => option.textContent.trim().toLowerCase() === 'img2img');
+    const presetId = this.presets.find((item) => item.slug === 'img2img')?.id;
+    const preset = [...(select?.options || [])].find((option) => String(option.value) === String(presetId));
     if (!preset || select.value === preset.value || this.$.attachmentStrip.querySelector('.img2img-preset-offer')) return;
     const offer = document.createElement('button');
     offer.type = 'button';
     offer.className = 'attachment-chip img2img-preset-offer';
-    offer.textContent = 'Редактировать в img2img';
+    offer.textContent = 'Изменить изображение';
     offer.addEventListener('click', () => {
       select.value = preset.value;
       select.dispatchEvent(new Event('change', { bubbles: true }));

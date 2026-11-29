@@ -54,6 +54,7 @@ class GalleryItem:
     is_favorite: bool = False
     favorite_at: float | None = None
     has_metadata: bool = False
+    conversation_id: str | None = None
 
     def to_api_dict(self) -> dict:
         return {
@@ -64,6 +65,7 @@ class GalleryItem:
             "size_kb": self.size_kb,
             "mtime": self.mtime,
             "source": self.source,
+            "conversation_id": self.conversation_id,
             "is_favorite": self.is_favorite,
             "favorite_at": self.favorite_at,
             "has_metadata": self.has_metadata,
@@ -83,6 +85,7 @@ def _item_from_gallery_meta(meta: GalleryAssetMeta) -> GalleryItem:
         size_kb=round(meta.size_bytes / 1024, 1),
         mtime=meta.created_at.timestamp(),
         source="db",
+        conversation_id=str(meta.conversation_id) if meta.conversation_id else None,
         has_metadata=meta.has_metadata,
     )
 

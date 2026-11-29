@@ -85,7 +85,10 @@
   }
 
   async function clearAll(app) {
-    if (!confirm('Очистить журнал клиента и сервера?')) return;
+    if (!await window.WebChatConfirm.ask('Очистить журнал клиента и сервера?', {
+      title: 'Очистить журнал',
+      confirmText: 'Очистить',
+    })) return;
     app.log?.clear();
     app._serverLogLines = [];
     try {

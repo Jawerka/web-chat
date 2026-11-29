@@ -42,7 +42,7 @@ async def test_llm_model_endpoint(
 
 @pytest.mark.asyncio
 async def test_llm_warmup_endpoint(
-    client: AsyncClient,
+    admin_client: AsyncClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """POST /api/config/llm-warmup — короткий прогрев LLM."""
@@ -56,7 +56,7 @@ async def test_llm_warmup_endpoint(
     monkeypatch.setattr("app.api.config_api.LLMClient.resolve_model", _resolve)
     monkeypatch.setattr("app.api.config_api.LLMClient.complete_plain_text", _plain)
 
-    response = await client.post("/api/config/llm-warmup", json={})
+    response = await admin_client.post("/api/config/llm-warmup", json={})
     assert response.status_code == 200
     data = response.json()
     assert data["ok"] is True

@@ -24,6 +24,7 @@ const $ = (sel, root = document) => root.querySelector(sel);
 class GalleryApp {
   constructor() {
     this.items = [];
+    this.lightboxItems = [];
     this.itemById = new Map();
     this.lightboxIndex = -1;
     this.pollTimer = null;
@@ -34,6 +35,8 @@ class GalleryApp {
 
     this.els = {
       grid: $('#gallery-grid'),
+      filterSearch: $('#gallery-filter-search'),
+      filterFavorites: $('#gallery-filter-favorites'),
       empty: $('#gallery-empty'),
       count: $('#gallery-count'),
       status: $('#gallery-status'),
@@ -96,6 +99,8 @@ class GalleryApp {
 
     const purgeAllBtn = document.getElementById('gallery-purge-all');
     purgeAllBtn?.addEventListener('click', () => void this.purgeAllGallery(purgeAllBtn));
+    this.els.filterSearch?.addEventListener('input', () => this.syncVisibleLightbox());
+    this.els.filterFavorites?.addEventListener('change', () => this.syncVisibleLightbox());
 
     this.els.lightboxClose?.addEventListener('click', () => this.closeLightbox());
     this.els.lightboxPrev?.addEventListener('click', (e) => {
@@ -200,9 +205,11 @@ class GalleryApp {
         return;
       }
 
+      if (e.target.closest('.gallery-card-conversation')) return;
+
       const card = e.target.closest('.gallery-card');
       if (!card || card.classList.contains('delete-pending')) return;
-      const index = this.items.findIndex((it) => it.id === card.dataset.id);
+      const index = this.visibleItems().findIndex((it) => it.id === card.dataset.id);
       if (index >= 0) this.openLightbox(index);
     });
 
@@ -285,17 +292,24 @@ class GalleryApp {
       const data = await res.json();
       const incoming = data.images || [];
       const prevIds = new Set(this.items.map((i) => i.id));
+      const prevById = new Map(this.items.map((i) => [i.id, i]));
       const newIds = incoming.filter((i) => !prevIds.has(i.id));
       const removed = this.items.length !== incoming.length
         || this.items.some((i, idx) => incoming[idx]?.id !== i.id);
+      const changed = incoming.some((item) => {
+        const previous = prevById.get(item.id);
+        return previous && (
+          previous.is_favorite !== item.is_favorite
+          || previous.filename !== item.filename
+          || previous.mtime !== item.mtime
+        );
+      });
 
       this.items = incoming;
       this.itemById = new Map(incoming.map((i) => [i.id, i]));
 
-      if (removed || initial) {
+      if (removed || changed || initial || newIds.length) {
         this.renderGrid();
-      } else if (newIds.length) {
-        this.prependCards(newIds);
       }
 
       this.updateCount(incoming.length);
@@ -333,25 +347,58 @@ class GalleryApp {
     this.els.grid.removeAttribute('aria-busy');
     this.els.grid.innerHTML = '';
     const frag = document.createDocumentFragment();
-    for (const item of this.items) {
+    let currentDay = null;
+    for (const item of this.orderedItems()) {
+      const date = new Date((Number(item.mtime) || 0) * 1000);
+      const dayKey = Number.isNaN(date.getTime())
+        ? 'unknown'
+        : `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+      if (dayKey !== currentDay) {
+        currentDay = dayKey;
+        const heading = document.createElement('h2');
+        heading.className = 'gallery-date-heading';
+        heading.textContent = dayKey === 'unknown'
+          ? 'Дата не указана'
+          : date.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' });
+        frag.appendChild(heading);
+      }
       frag.appendChild(this.createCard(item));
     }
     this.els.grid.appendChild(frag);
   }
 
-  prependCards(newItems) {
-    if (!this.els.grid) return;
-    const frag = document.createDocumentFragment();
-    for (let i = newItems.length - 1; i >= 0; i--) {
-      frag.appendChild(this.createCard(newItems[i]));
-    }
-    this.els.grid.prepend(frag);
+  orderedItems() {
+    const day = (item) => {
+      const date = new Date((Number(item.mtime) || 0) * 1000);
+      return Number.isNaN(date.getTime()) ? -Infinity : new Date(
+        date.getFullYear(), date.getMonth(), date.getDate(),
+      ).getTime();
+    };
+    return [...this.items].sort((a, b) => (
+      day(b) - day(a)
+      || Number(Boolean(b.is_favorite)) - Number(Boolean(a.is_favorite))
+      || (Number(b.mtime) || 0) - (Number(a.mtime) || 0)
+    ));
   }
 
   createCard(item) {
     const card = document.createElement('div');
     card.className = 'gallery-card';
     card.dataset.id = item.id;
+    const timestamp = Number(item.mtime);
+    const date = Number.isFinite(timestamp) ? new Date(timestamp * 1000) : null;
+    const dateTime = date && !Number.isNaN(date.getTime()) ? date.toISOString() : '';
+    const dateLabel = dateTime ? date.toLocaleString('ru-RU') : 'Дата не указана';
+    const dateMarkup = dateTime
+      ? `<time datetime="${escapeAttr(dateTime)}">${escapeHtml(dateLabel)}</time>`
+      : `<span>${escapeHtml(dateLabel)}</span>`;
+    const sizeLabel = Number(item.size_kb) >= 1024
+      ? `${(Number(item.size_kb) / 1024).toLocaleString('ru-RU', { maximumFractionDigits: 1 })} МБ`
+      : `${Number(item.size_kb) || 0} КБ`;
+    const sourceLabel = item.source === 'db' ? 'В библиотеке' : 'Файл на диске';
+    const conversationLink = item.conversation_id
+      ? `<a class="gallery-card-conversation" href="/?conv=${encodeURIComponent(item.conversation_id)}">Открыть беседу</a>`
+      : '';
     card.innerHTML = `
       <div class="gallery-card-media">
         <img src="${escapeAttr(mediaPreviewUrl(item.thumb_url))}" alt="${escapeAttr(item.filename)}" loading="lazy" decoding="async" onerror="this.onerror=null;this.src='${escapeAttr(resolveMediaUrl(item.url) || item.url)}'">
@@ -363,7 +410,11 @@ class GalleryApp {
           <button type="button" class="gallery-card-action gallery-card-delete danger" data-id="${escapeAttr(item.id)}" title="Удалить" aria-label="Удалить">${ICON_DELETE}</button>
         </div>
       </div>
-      <span class="gallery-card-meta">${escapeHtml(item.filename)} · ${item.size_kb} KB</span>
+      <div class="gallery-card-meta">
+        <span class="gallery-card-filename">${escapeHtml(item.filename)}</span>
+        <span class="gallery-card-details">${dateMarkup} · ${escapeHtml(sourceLabel)} · ${escapeHtml(sizeLabel)}</span>
+        ${conversationLink}
+      </div>
     `;
     return card;
   }
@@ -383,10 +434,10 @@ class GalleryApp {
       set index(v) {
         g.lightboxIndex = v;
       },
-      getCount: () => g.items.length,
-      getUrl: (i) => g.items[i]?.url || null,
+      getCount: () => g.lightboxItems.length,
+      getUrl: (i) => g.lightboxItems[i]?.url || null,
       onShow: (i) => {
-        const item = g.items[i];
+        const item = g.lightboxItems[i];
         if (!item) return;
         if (g.els.lightboxImg) g.els.lightboxImg.alt = item.filename;
         g._syncFavoriteButton(item);
@@ -398,15 +449,16 @@ class GalleryApp {
   }
 
   openLightbox(index) {
-    if (!this.items.length) return;
+    this.lightboxItems = this.visibleItems();
+    if (!this.lightboxItems.length) return;
     this._cancelPendingDelete();
-    const i = Math.max(0, Math.min(index, this.items.length - 1));
+    const i = Math.max(0, Math.min(index, this.lightboxItems.length - 1));
     LightboxViewer.showAt(this._lightboxCtx(), i);
     document.body.classList.add('gallery-lightbox-open');
   }
 
   showLightboxAt(index) {
-    if (!this.items.length || !this.els.lightbox) return;
+    if (!this.lightboxItems.length || !this.els.lightbox) return;
     LightboxViewer.showAt(this._lightboxCtx(), index);
   }
 
@@ -437,16 +489,33 @@ class GalleryApp {
 
   syncLightboxAfterRefresh() {
     if (this.els.lightbox?.classList.contains('hidden')) return;
-    if (this.lightboxIndex < 0 || this.lightboxIndex >= this.items.length) {
-      if (this.items.length) this.showLightboxAt(Math.min(this.lightboxIndex, this.items.length - 1));
-      else this.closeLightbox();
+    this.syncVisibleLightbox();
+  }
+
+  visibleItems() {
+    const query = this.els.filterSearch?.value || '';
+    const favoritesOnly = Boolean(this.els.filterFavorites?.checked);
+    const filterItems = window.WebChatGalleryFilters?.filterItems;
+    const ordered = this.orderedItems();
+    return filterItems ? filterItems(ordered, query, favoritesOnly) : ordered;
+  }
+
+  syncVisibleLightbox() {
+    if (this.els.lightbox?.classList.contains('hidden')) return;
+    const currentId = this.lightboxItems[this.lightboxIndex]?.id;
+    const visible = this.visibleItems();
+    const nextIndex = visible.findIndex((item) => item.id === currentId);
+    if (nextIndex < 0) {
+      this.lightboxItems = visible;
+      this.closeLightbox();
       return;
     }
-    this.showLightboxAt(this.lightboxIndex);
+    this.lightboxItems = visible;
+    this.showLightboxAt(nextIndex);
   }
 
   currentItem() {
-    return this.items[this.lightboxIndex] || null;
+    return this.lightboxItems[this.lightboxIndex] || null;
   }
 
   async toggleFavorite(item, btn) {
@@ -566,11 +635,12 @@ class GalleryApp {
         this.flashStatus('Сирот не найдено');
         return;
       }
-      const ok = confirm(
+      const ok = await window.WebChatConfirm.ask(
         `Удалить сироты?\n\n`
         + `Файлы на диске: ${diskN}\n`
         + `Записи в БД (без ссылок в чате): ${dbN}\n\n`
         + 'Изображения, используемые в сообщениях, не затрагиваются.',
+        { title: 'Очистить сироты', confirmText: 'Удалить' },
       );
       if (!ok) return;
 
@@ -600,9 +670,10 @@ class GalleryApp {
       this.flashStatus('Галерея уже пуста');
       return;
     }
-    const ok = confirm(
+    const ok = await window.WebChatConfirm.ask(
       `Удалить все ${n} изображений из галереи?\n\n`
       + 'Ссылки на них в сообщениях чата также будут убраны. Это действие нельзя отменить.',
+      { title: 'Удалить всю галерею', confirmText: 'Удалить всё' },
     );
     if (!ok) return;
 
@@ -644,19 +715,22 @@ class GalleryApp {
 
     const snapshot = {
       items: [...this.items],
+      lightboxItems: [...this.lightboxItems],
       lightboxIndex: this.lightboxIndex,
+      currentItemId: this.lightboxItems[this.lightboxIndex]?.id,
     };
     this.items = this.items.filter((i) => i.id !== item.id);
     this.itemById.delete(item.id);
     this.renderGrid();
     this.updateCount(this.items.length);
     if (this.els.lightbox && !this.els.lightbox.classList.contains('hidden')) {
-      if (!this.items.length) this.closeLightbox();
-      else if (this.lightboxIndex >= this.items.length) {
-        this.showLightboxAt(this.items.length - 1);
-      } else {
-        this.showLightboxAt(this.lightboxIndex);
+      this.lightboxItems = this.visibleItems();
+      let index = this.lightboxItems.findIndex((i) => i.id === snapshot.currentItemId);
+      if (index < 0 && this.lightboxItems.length) {
+        index = Math.min(snapshot.lightboxIndex, this.lightboxItems.length - 1);
       }
+      if (index < 0) this.closeLightbox();
+      else this.showLightboxAt(index);
     }
 
     try {
@@ -669,14 +743,18 @@ class GalleryApp {
       this.flashStatus('Удалено');
     } catch (err) {
       this.items = snapshot.items;
+      this.lightboxItems = snapshot.lightboxItems;
       this.itemById.clear();
       for (const i of this.items) this.itemById.set(i.id, i);
       this.renderGrid();
       this.updateCount(this.items.length);
-      if (this.els.lightbox && !this.els.lightbox.classList.contains('hidden')) {
-        const idx = this.items.findIndex((i) => i.id === item.id);
-        if (idx >= 0) this.showLightboxAt(idx);
-        else this.closeLightbox();
+      if (snapshot.currentItemId) {
+        const idx = this.visibleItems().findIndex((i) => i.id === snapshot.currentItemId);
+        if (idx >= 0) {
+          this.lightboxItems = this.visibleItems();
+          if (this.els.lightbox?.classList.contains('hidden')) this.openLightbox(idx);
+          else this.showLightboxAt(idx);
+        }
       }
       this.flashStatus(err.message, true);
     }

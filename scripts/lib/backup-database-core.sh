@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Сборка единого архива бэкапа БД (manifest + tar.gz).
+# Сборка единого зашифрованного архива бэкапа БД (manifest + tar.gz.age).
 
 # shellcheck source=scripts/lib/load-dotenv.sh
 source "$(dirname "${BASH_SOURCE[0]}")/load-dotenv.sh"
@@ -10,25 +10,34 @@ source "$(dirname "${BASH_SOURCE[0]}")/backup-sqlite.sh"
 # shellcheck source=scripts/lib/backup-postgres.sh
 source "$(dirname "${BASH_SOURCE[0]}")/backup-postgres.sh"
 
-# Создать tar.gz в DEST_DIR. В stdout — путь к архиву.
+# Создать tar.gz.age в DEST_DIR. В stdout — путь к архиву.
 create_database_backup_archive() {
   local dest_dir="${1:-${WEB_CHAT_DB_BACKUP_DIR}}"
   local stamp="${2:-$(date -u +%Y%m%dT%H%M%SZ)}"
   local dump_format="${WEB_CHAT_PG_DUMP_FORMAT:-custom}"
   local include_generated="${WEB_CHAT_BACKUP_GENERATED:-0}"
   local include_uploads="${WEB_CHAT_BACKUP_UPLOADS:-0}"
+  local age_recipient="${WEB_CHAT_BACKUP_AGE_RECIPIENT:-$(_load_env_key WEB_CHAT_BACKUP_AGE_RECIPIENT || true)}"
 
   if [[ "${WEB_CHAT_DB_BACKEND}" == "unknown" || -z "${DATABASE_URL:-}" ]]; then
     echo "DATABASE_URL не задан в .env" >&2
     return 1
   fi
+  if [[ -z "${age_recipient}" ]]; then
+    echo "WEB_CHAT_BACKUP_AGE_RECIPIENT не задан: резервные копии создаются только в зашифрованном виде." >&2
+    return 1
+  fi
+  if ! command -v age >/dev/null 2>&1; then
+    echo "Установите age для шифрования резервных копий." >&2
+    return 1
+  fi
 
   mkdir -p "${dest_dir}"
 
-  local tmp
+  local tmp plaintext_archive="" encrypted_tmp=""
   tmp="$(mktemp -d)"
   # shellcheck disable=SC2064
-  trap 'rm -rf "${tmp}"' RETURN
+  trap 'rm -rf "${tmp}"; [[ -z "${plaintext_archive}" ]] || rm -f "${plaintext_archive}"; [[ -z "${encrypted_tmp}" ]] || rm -f "${encrypted_tmp}"' RETURN
 
   local sqlite_list="" backend="${WEB_CHAT_DB_BACKEND}"
   local pg_dump_path="" pg_dump_format="${dump_format}"
@@ -66,6 +75,14 @@ create_database_backup_archive() {
     site_uploads=1
     echo "  + data/uploads" >&2
   fi
+  local auth_secret="${AUTH_SECRET:-$(_load_env_key AUTH_SECRET || true)}"
+  if [[ -z "${auth_secret}" || "${auth_secret}" == "change-me-generate-with-openssl-rand-hex-32" ]]; then
+    echo "AUTH_SECRET отсутствует или оставлен шаблонным: отказ создавать неполный аварийный бэкап." >&2
+    return 1
+  fi
+  mkdir -p "${tmp}/data/key-material"
+  printf '%s\n' "${auth_secret}" >"${tmp}/data/key-material/auth-secret.txt"
+  chmod 600 "${tmp}/data/key-material/auth-secret.txt"
   if [[ "${site_generated}" == "1" || "${site_uploads}" == "1" ]]; then
     backup_type="full"
   fi
@@ -102,6 +119,7 @@ payload = {
     "hostname": host,
     "root": root,
     "archive_format": "tar.gz",
+    "encryption": "age",
     "database_backend": backend,
     "sqlite_files": sqlite_files,
     "site_files": {
@@ -118,8 +136,13 @@ PY
   local archive_name archive_path
   archive_name="$(backup_archive_name "${stamp}")"
   archive_path="${dest_dir}/${archive_name}"
+  plaintext_archive="${tmp}.${WEB_CHAT_DB_BACKUP_PREFIX}-${stamp}${WEB_CHAT_DB_BACKUP_EXT}"
+  encrypted_tmp="${dest_dir}/.${archive_name}.tmp"
 
-  tar -czf "${archive_path}" -C "${tmp}" .
-  echo "Архив: ${archive_path} ($(wc -c <"${archive_path}") bytes)" >&2
+  tar -czf "${plaintext_archive}" -C "${tmp}" .
+  age -r "${age_recipient}" -o "${encrypted_tmp}" "${plaintext_archive}"
+  chmod 600 "${encrypted_tmp}"
+  mv -f "${encrypted_tmp}" "${archive_path}"
+  echo "Зашифрованный архив: ${archive_path} ($(wc -c <"${archive_path}") bytes)" >&2
   printf '%s\n' "${archive_path}"
 }

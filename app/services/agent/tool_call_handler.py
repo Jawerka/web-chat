@@ -13,16 +13,13 @@ from app.integrations.llm_client import LLMClient, LLMError
 from app.integrations.tool_executor import ToolExecutor, ToolResult
 from app.services.agent import message_persister as mp
 from app.services.agent.types import AgentTurnResult
+from app.services.conversation_tool_state import IMAGE_BUDGET_TOOLS
 from app.services.img2img_tool_coalesce import COALESCED_TOOL_NOTE, group_tool_call_batches
 from app.services.turn_context import TurnContext
 from app.services.turn_db import open_turn_session
 from app.services.turn_exceptions import ToolAntiLoopExceeded, TurnCancelled
-from app.services.user_progress import is_sd_tool
 
 logger = logging.getLogger(__name__)
-
-# Process-wide: one SD generate at a time.
-_SD_TOOL_SEMAPHORE = asyncio.Semaphore(1)
 
 ANTI_LOOP_SKIP_MSG = "Вызов инструмента пропущен: лимит повторов в этом ходе."
 ANTI_LOOP_EARLY_DONE_NOTE = (
@@ -62,7 +59,7 @@ async def execute_single_tool_call(
     turn_executor: ToolExecutor,
     round_idx: int,
 ) -> tuple[dict[str, Any], str, ToolResult]:
-    """Один tool_call; SD-tools сериализуются через _SD_TOOL_SEMAPHORE."""
+    """Один tool_call; SD сериализуется в общем ToolExecutor."""
     if not getattr(turn_executor, "is_tool_allowed", lambda _name: True)(name):
         return tc, name, turn_executor.tool_not_allowed_result(name)
     stream_draft = ctx.stream_draft
@@ -81,11 +78,7 @@ async def execute_single_tool_call(
         async def _run() -> ToolResult:
             return await turn_executor.run(name, args)
 
-        if is_sd_tool(name):
-            async with _SD_TOOL_SEMAPHORE:
-                result = await _run()
-        else:
-            result = await _run()
+        result = await _run()
     except TurnCancelled:
         raise
     except Exception as exc:
@@ -304,7 +297,7 @@ async def run_completion_tool_calls(
             )
             primary_id = batch.primary[0]["id"]
             execution_args_by_id[primary_id] = exec_args
-            if name == "generate_image" and reserved_count is not None:
+            if name in IMAGE_BUDGET_TOOLS and reserved_count is not None:
                 image_reservations[primary_id] = reserved_count
         except ToolAntiLoopExceeded as exc:
             log_event(
@@ -376,9 +369,10 @@ async def run_completion_tool_calls(
         ctx.consecutive_tool_skips = 0
         for batch, (_tc, name, result) in zip(pending, executed, strict=True):
             primary_tc = batch.primary[0]
-            if name == "generate_image":
+            reserved_images = image_reservations.pop(primary_tc["id"], None)
+            if reserved_images is not None:
                 ctx.tool_state.settle_generate_image(
-                    image_reservations.pop(primary_tc["id"], 0),
+                    reserved_images,
                     len(set(result.image_urls)),
                 )
             await apply_tool_result_to_ctx(

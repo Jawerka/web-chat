@@ -6,9 +6,9 @@
   <meta name="theme-color" content="#f0f2f5" id="meta-theme-color">
   <title>{{ title }}</title>
   <link rel="icon" href="/favicon.ico" type="image/svg+xml">
-  <link rel="stylesheet" href="/static/css/tokens.css">
-  <link rel="stylesheet" href="/static/css/login.css">
-  <script src="/static/js/theme-boot.js" data-theme-mode="login" data-meta-theme-color-id="meta-theme-color"></script>
+  <link rel="stylesheet" href="/static/css/tokens.css?v={{ asset_rev }}">
+  <link rel="stylesheet" href="/static/css/login.css?v={{ asset_rev }}">
+  <script src="/static/js/theme-boot.js?v={{ asset_rev }}" data-theme-mode="login" data-meta-theme-color-id="meta-theme-color"></script>
 </head>
 <body class="login-page">
 
@@ -63,6 +63,6 @@
     </main>
   </div>
 
-  <script src="/static/js/login.js"></script>
+  <script src="/static/js/login.js?v={{ asset_rev }}"></script>
 </body>
 </html>

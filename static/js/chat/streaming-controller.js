@@ -53,6 +53,7 @@
     if (displayText && bubble) {
       if (useMarkdown) {
         bubble.innerHTML = formatMarkdown(displayText);
+        if (typeof enhanceCodeCopyButtons === 'function') enhanceCodeCopyButtons(bubble);
         bubble.querySelectorAll('img').forEach((img) => {
           const src = img.getAttribute('src');
           if (src) {

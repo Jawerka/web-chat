@@ -85,3 +85,7 @@
 - **033-maintenance-alignment** — сопровождение, выравнивание модели/зависимостей и выделение regenerate; принята и выпущена 2026-11-26; доказательства в tasks.md.
 
 - **034-image-generation-ux** — [spec](034-image-generation-ux/spec.md): активное превью вверху, очистка старого кадра, номера результатов, переход к генерации и предложение img2img; приёмка в tasks.md.
+
+- **035-project-audit-usability** — [spec](035-project-audit-usability/spec.md): ревизия2026-11-28, Anima/Qwen и выбор checkpoint, доступ к документам, лимиты загрузки, навигация настроек и фильтры галерей; выпуск/ограничения в tasks.md и docs/AUDIT-2026-11-28.md.
+
+- **036-alias-sd-sync** — [приёмка](036-alias-sd-sync/acceptance.md): восстановление URL импорта в Forge Neo, объединение каталогов без потери SD-only aliases, совместимость autocomplete и always-on раскрытия; выпущена2026-11-28.

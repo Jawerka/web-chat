@@ -69,7 +69,7 @@ def sync_neo_modules_for_checkpoint(
     При flavor=neo выровнять активные модули под чекпоинт.
 
     Returns:
-        True, если POST options выполнили (кэш профиля/ready сброшен).
+        True, если checkpoint сменился или POST options выполнен (кэш сброшен).
     """
     if profile.flavor != "neo":
         return False
@@ -89,16 +89,19 @@ def sync_neo_modules_for_checkpoint(
         logger.warning("SD modules sync: options GET failed: %s", exc)
         return False
 
-    checkpoint = (profile.checkpoint or "").strip() or str(
-        options.get("sd_model_checkpoint") or ""
-    ).strip()
+    live_checkpoint = str(options.get("sd_model_checkpoint") or "").strip()
+    checkpoint = live_checkpoint or (profile.checkpoint or "").strip()
+    checkpoint_changed = bool(live_checkpoint and live_checkpoint != profile.checkpoint)
+    if checkpoint_changed:
+        invalidate_sd_backend_cache(base)
+        invalidate_sd_ready_cache(base)
     desired = desired_modules_for_checkpoint(options, checkpoint)
     if desired is None:
-        return False
+        return checkpoint_changed
 
     active = _as_module_list(options.get("forge_additional_modules"))
     if active == desired:
-        return False
+        return checkpoint_changed
 
     try:
         post = session.post(

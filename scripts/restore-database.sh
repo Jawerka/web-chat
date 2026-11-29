@@ -13,6 +13,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export WEB_CHAT_ROOT="${WEB_CHAT_ROOT:-${ROOT}}"
+WEB_CHAT_PYTHON="${WEB_CHAT_PYTHON:-${WEB_CHAT_ROOT}/.venv/bin/python}"
 
 # shellcheck source=scripts/lib/load-dotenv.sh
 source "${WEB_CHAT_ROOT}/scripts/lib/load-dotenv.sh"
@@ -27,6 +28,7 @@ ASSUME_YES=0
 PICK_INDEX=1
 PICK_STAMP=""
 PICK_FILE=""
+IDENTITY="${WEB_CHAT_BACKUP_AGE_IDENTITY:-}"
 DO_LIST=0
 SAFETY_BACKUP=1
 RESTORE_LEGACY_SQLITE=0
@@ -36,8 +38,9 @@ usage() {
   printf '\nОпции:\n'
   printf '  --list              список архивов\n'
   printf '  --index N           N-й бэкап (1 = новейший)\n'
-  printf '  --stamp STAMP       web-chat-db-STAMP.tar.gz\n'
+  printf '  --stamp STAMP       web-chat-db-STAMP.tar.gz.age (или старый .tar.gz)\n'
   printf '  --file PATH         явный путь к архиву\n'
+  printf '  --identity PATH     age identity для расшифровки .tar.gz.age\n'
   printf '  --yes               без подтверждения\n'
   printf '  --no-safety-backup  не делать бэкап перед восстановлением\n'
   printf '  --legacy-sqlite     также восстановить legacy SQLite из архива\n'
@@ -50,6 +53,7 @@ while [[ $# -gt 0 ]]; do
     --index) PICK_INDEX="$2"; shift 2 ;;
     --stamp) PICK_STAMP="$2"; shift 2 ;;
     --file) PICK_FILE="$2"; shift 2 ;;
+    --identity) IDENTITY="$2"; shift 2 ;;
     --yes) ASSUME_YES=1; shift ;;
     --no-safety-backup) SAFETY_BACKUP=0; shift ;;
     --legacy-sqlite) RESTORE_LEGACY_SQLITE=1; shift ;;
@@ -74,6 +78,9 @@ _resolve_archive() {
   fi
   if [[ -n "$PICK_STAMP" ]]; then
     local p="${WEB_CHAT_DB_BACKUP_DIR}/$(backup_archive_name "${PICK_STAMP}")"
+    if [[ ! -f "$p" ]]; then
+      p="${WEB_CHAT_DB_BACKUP_DIR}/${WEB_CHAT_DB_BACKUP_PREFIX}-${PICK_STAMP}${WEB_CHAT_DB_BACKUP_EXT}"
+    fi
     [[ -f "$p" ]] || {
       echo "Архив не найден: $p" >&2
       exit 1
@@ -114,7 +121,20 @@ fi
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "${TMP}"' EXIT
-tar -xzf "${ARCHIVE}" -C "${TMP}"
+if [[ "${ARCHIVE}" == *.age ]]; then
+  [[ -n "${IDENTITY}" && -f "${IDENTITY}" ]] || {
+    echo "Для зашифрованного архива укажите --identity PATH или WEB_CHAT_BACKUP_AGE_IDENTITY." >&2
+    exit 1
+  }
+  command -v age >/dev/null 2>&1 || {
+    echo "Установите age для расшифровки резервной копии." >&2
+    exit 1
+  }
+  age -d -i "${IDENTITY}" -o "${TMP}/backup.tar.gz" "${ARCHIVE}"
+  tar -xzf "${TMP}/backup.tar.gz" -C "${TMP}"
+else
+  tar -xzf "${ARCHIVE}" -C "${TMP}"
+fi
 
 MANIFEST="${TMP}/manifest.json"
 [[ -f "$MANIFEST" ]] || {
@@ -195,7 +215,7 @@ _restore_postgres() {
   fi
 
   # shellcheck disable=SC1090
-  eval "$("${WEB_CHAT_ROOT}/.venv/bin/python" -c "
+  eval "$("${WEB_CHAT_PYTHON}" -c "
 from app.db.pg_cli import shell_exports
 from app.config import settings
 print(shell_exports(settings.database_url))
@@ -277,7 +297,7 @@ fi
 _post_restore_verify() {
   echo ""
   echo "Проверка БД после restore…" >&2
-  if ! "${WEB_CHAT_ROOT}/.venv/bin/python" - <<'PY' 2>&1; then
+  if ! "${WEB_CHAT_PYTHON}" - <<'PY' 2>&1; then
 import asyncio
 import sys
 
@@ -305,7 +325,7 @@ PY
     return 1
   fi
   if [[ "${WEB_CHAT_DB_BACKEND}" == "postgresql" ]]; then
-    if "${WEB_CHAT_ROOT}/.venv/bin/python" -m alembic current 2>&1 | head -5; then
+    if "${WEB_CHAT_PYTHON}" -m alembic current 2>&1 | head -5; then
       echo "  OK: alembic current" >&2
     else
       echo "  Предупреждение: alembic current не выполнен (запустите сервис — upgrade при старте)" >&2

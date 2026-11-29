@@ -30,23 +30,23 @@ body.gallery-lightbox-open {
   margin-bottom: var(--space-5);
   padding: calc(var(--space-3) + var(--space-1) / 2) var(--space-4);
   border-radius: var(--radius-md);
-  border: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
-  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-border) 72%, transparent);
+  background: color-mix(in srgb, var(--color-surface) 88%, transparent);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  box-shadow: var(--shadow-float);
+  box-shadow: var(--shadow-md);
 }
 
 .gallery-header h1 {
   margin: 0;
   font-size: 1.5rem;
-  color: var(--text);
+  color: var(--color-text);
 }
 
 .gallery-subtitle {
   margin: var(--space-1) 0 0;
   font-size: 0.8rem;
-  color: var(--text-secondary);
+  color: var(--color-text-muted);
 }
 
 .gallery-header-actions {
@@ -55,6 +55,36 @@ body.gallery-lightbox-open {
   align-items: center;
   gap: calc(var(--space-2) + var(--space-1) / 2);
 }
+
+.gallery-maintenance { position: relative; }
+
+.gallery-maintenance > summary {
+  display: inline-flex;
+  align-items: center;
+  list-style: none;
+  cursor: pointer;
+}
+
+.gallery-maintenance > summary::-webkit-details-marker { display: none; }
+
+.gallery-maintenance-menu {
+  position: absolute;
+  top: calc(100% + var(--space-2));
+  right: 0;
+  z-index: var(--z-overlay);
+  display: grid;
+  gap: var(--space-1);
+  min-width: 190px;
+  padding: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-md);
+}
+
+.gallery-maintenance:not([open]) .gallery-maintenance-menu { display: none; }
+
+.gallery-maintenance-menu .btn { justify-content: flex-start; min-height: 40px; }
 
 /* Плавающие кнопки прокрутки (справа) */
 .gallery-scroll-nav {
@@ -73,14 +103,14 @@ body.gallery-lightbox-open {
   width: 40px;
   height: 40px;
   padding: 0;
-  border: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-border) 72%, transparent);
   border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--surface) 92%, transparent);
-  color: var(--text-secondary);
+  background: color-mix(in srgb, var(--color-surface) 92%, transparent);
+  color: var(--color-text-muted);
   cursor: pointer;
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
-  box-shadow: var(--shadow-float);
+  box-shadow: var(--shadow-md);
   opacity: 0;
   transform: scale(0.92);
   pointer-events: none;
@@ -99,9 +129,9 @@ body.gallery-lightbox-open {
 }
 
 .gallery-scroll-btn:hover {
-  background: var(--primary);
-  color: #fff;
-  border-color: var(--primary);
+  background: var(--color-primary);
+  color: var(--color-on-primary, #fff);
+  border-color: var(--color-primary);
 }
 
 .gallery-scroll-btn:active {
@@ -123,7 +153,7 @@ body.uploads-ref-lightbox-open .gallery-scroll-nav {
 
 .gallery-status {
   font-size: 0.8rem;
-  color: var(--success);
+  color: var(--color-success);
   opacity: 0;
   transition: opacity 0.2s var(--ease);
   pointer-events: none;
@@ -134,7 +164,7 @@ body.uploads-ref-lightbox-open .gallery-scroll-nav {
 }
 
 .gallery-status.is-error {
-  color: var(--danger);
+  color: var(--color-danger);
 }
 
 .gallery-grid {
@@ -143,15 +173,25 @@ body.uploads-ref-lightbox-open .gallery-scroll-nav {
   gap: calc(var(--space-3) + var(--space-1) / 2); /* плотность сетки между --space-3 и --space-4 */
 }
 
+.gallery-date-heading {
+  grid-column: 1 / -1;
+  margin: var(--space-3) 0 0;
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-text);
+  font-size: var(--type-title-size);
+  font-weight: var(--type-title-weight);
+}
+
 .gallery-card {
   display: block;
   width: 100%;
   padding: 0;
-  border: 1px solid var(--border);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   overflow: hidden;
-  background: var(--surface);
-  box-shadow: var(--shadow);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-sm);
   color: inherit;
   cursor: pointer;
   transition: transform 0.15s var(--ease), box-shadow 0.15s var(--ease), border-color 0.15s var(--ease);
@@ -159,7 +199,7 @@ body.uploads-ref-lightbox-open .gallery-scroll-nav {
 
 .gallery-card:hover {
   transform: translateY(-2px);
-  box-shadow: 0 8px 24px color-mix(in srgb, var(--primary) 12%, transparent);
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--color-primary) 12%, transparent);
 }
 
 .gallery-card.delete-pending {
@@ -177,7 +217,7 @@ body.uploads-ref-lightbox-open .gallery-scroll-nav {
   aspect-ratio: 1;
   object-fit: cover;
   display: block;
-  background: var(--bg-elevated);
+  background: var(--color-bg-elevated);
   pointer-events: none;
 }
 
@@ -263,13 +303,29 @@ body.uploads-ref-lightbox-open .gallery-scroll-nav {
 }
 
 .gallery-card-meta {
-  display: block;
+  display: grid;
+  gap: 3px;
   padding: var(--space-2) calc(var(--space-2) + var(--space-1) / 2);
-  font-size: 0.75rem;
-  color: var(--text-secondary);
-  white-space: nowrap;
+  font-size: var(--type-hint-size);
+  color: var(--color-text-muted);
+  overflow-wrap: anywhere;
+}
+
+.gallery-card-filename {
   overflow: hidden;
+  color: var(--color-text);
+  font-weight: 600;
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gallery-card-details { line-height: 1.4; }
+
+.gallery-card-conversation {
+  width: fit-content;
+  color: var(--color-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .gallery-empty {
@@ -288,12 +344,12 @@ body.uploads-ref-lightbox-open .gallery-scroll-nav {
 .gallery-skeleton-card {
   aspect-ratio: 1;
   border-radius: var(--radius-md);
-  border: 1px solid var(--border);
+  border: 1px solid var(--color-border);
   background: linear-gradient(
     90deg,
-    color-mix(in srgb, var(--border) 55%, var(--surface)) 0%,
-    color-mix(in srgb, var(--border) 25%, var(--surface)) 50%,
-    color-mix(in srgb, var(--border) 55%, var(--surface)) 100%
+    color-mix(in srgb, var(--color-border) 55%, var(--color-surface)) 0%,
+    color-mix(in srgb, var(--color-border) 25%, var(--color-surface)) 50%,
+    color-mix(in srgb, var(--color-border) 55%, var(--color-surface)) 100%
   );
   background-size: 200% 100%;
   animation: skeletonShimmer 1.2s ease-in-out infinite;
@@ -307,7 +363,7 @@ body.uploads-ref-lightbox-open .gallery-scroll-nav {
   }
 
   .chat-preset-toolbar {
-    opacity: 0.35;
+    opacity: 1;
   }
 
   .chat-preset-toolbar:focus-within,

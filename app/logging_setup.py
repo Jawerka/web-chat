@@ -21,6 +21,18 @@ _LOG_FORMAT = (
     "ws=%(ws_session)s %(message)s"
 )
 _CONFIGURED = False
+_ROOT_LEVEL = logging.INFO
+_ROOT_HANDLERS: tuple[logging.Handler, ...] = ()
+
+
+def _attach_application_logger(root: logging.Logger, level: int) -> None:
+    """Keep application records on the configured handlers if a server changes root."""
+    app_logger = logging.getLogger("app")
+    app_logger.setLevel(level)
+    app_logger.propagate = False
+    for handler in root.handlers:
+        if handler not in app_logger.handlers:
+            app_logger.addHandler(handler)
 
 
 class JsonLogFormatter(logging.Formatter):
@@ -47,7 +59,7 @@ class JsonLogFormatter(logging.Formatter):
 
 def setup_logging() -> None:
     """Инициализировать корневой логгер (один раз)."""
-    global _CONFIGURED
+    global _CONFIGURED, _ROOT_HANDLERS, _ROOT_LEVEL
     if _CONFIGURED:
         return
 
@@ -87,9 +99,37 @@ def setup_logging() -> None:
 
     install_log_buffer(formatter=formatter, ctx_filter=ctx_filter)
 
+    # The in-process MCP starts another Uvicorn server. Keep application logs
+    # attached to their existing destinations even if it changes root logging.
+    _attach_application_logger(root, level)
+
+    _ROOT_LEVEL = level
+    _ROOT_HANDLERS = tuple(root.handlers)
+
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("httpcore").setLevel(logging.WARNING)
     logging.getLogger("openai").setLevel(logging.INFO)
     logging.getLogger("uvicorn.access").setLevel(logging.INFO)
 
     _CONFIGURED = True
+
+
+def restore_logging() -> None:
+    """Restore application handlers and INFO level after embedded server setup."""
+    if not _CONFIGURED:
+        setup_logging()
+        return
+    root = logging.getLogger()
+    root.handlers[:] = _ROOT_HANDLERS
+    root.setLevel(_ROOT_LEVEL)
+    root.disabled = False
+
+    app_logger = logging.getLogger("app")
+    app_logger.handlers[:] = _ROOT_HANDLERS
+    app_logger.setLevel(_ROOT_LEVEL)
+    app_logger.disabled = False
+    app_logger.propagate = False
+    for candidate in logging.Logger.manager.loggerDict.values():
+        if isinstance(candidate, logging.Logger) and candidate.name.startswith("app."):
+            candidate.setLevel(logging.NOTSET)
+            candidate.disabled = False

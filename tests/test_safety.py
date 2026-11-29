@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from tests.safety import (
@@ -19,8 +21,8 @@ def test_production_url_not_safe_for_cleanup() -> None:
     assert not is_safe_test_database_url(prod)
 
 
-def test_tmp_sqlite_is_safe() -> None:
-    url = "sqlite+aiosqlite:////tmp/pytest-of-user/test.sqlite"
+def test_tmp_sqlite_is_safe(tmp_path: Path) -> None:
+    url = f"sqlite+aiosqlite:///{tmp_path / 'test.sqlite'}"
     assert is_safe_test_database_url(url)
     assert not is_production_database_url(url)
 

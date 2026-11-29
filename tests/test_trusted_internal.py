@@ -16,6 +16,7 @@ from app.security.trusted_internal import (
     is_trusted_internal_path,
     refresh_trusted_internal_from_settings,
     register_integration_urls,
+    replace_integration_urls,
     resolve_host_to_ips,
 )
 
@@ -49,6 +50,43 @@ def test_register_integration_urls_adds_host(monkeypatch: pytest.MonkeyPatch) ->
     assert "10.20.30.40" in ti._dynamic_hosts
     ips = get_trusted_internal_ips()
     assert "10.20.30.40" in ips
+
+
+def test_dns_resolution_uses_ttl_cache(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.security import trusted_internal as ti
+
+    calls = 0
+
+    def fake_getaddrinfo(*_args: object, **_kwargs: object) -> list[tuple]:
+        nonlocal calls
+        calls += 1
+        return [(None, None, None, None, ("10.0.0.25", 8989))]
+
+    monkeypatch.setattr(ti.socket, "getaddrinfo", fake_getaddrinfo)
+    monkeypatch.setattr(settings, "trusted_internal_dns_ttl_sec", 60)
+    ti.invalidate_dns_cache()
+
+    assert resolve_host_to_ips("llm.internal.test") == frozenset({"10.0.0.25"})
+    assert resolve_host_to_ips("llm.internal.test") == frozenset({"10.0.0.25"})
+    assert calls == 1
+
+    ti.invalidate_dns_cache()
+    resolve_host_to_ips("llm.internal.test")
+    assert calls == 2
+
+
+def test_replace_integration_urls_removes_stale_hosts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.security import trusted_internal as ti
+
+    monkeypatch.setattr(settings, "auth_enabled", False)
+    monkeypatch.setattr(ti, "_dynamic_hosts", {"old.internal.test", "keep.internal.test"})
+    invalidate_trusted_internal_cache()
+
+    replace_integration_urls("http://new.internal.test:8989/v1", None)
+
+    assert ti._dynamic_hosts == {"new.internal.test"}
 
 
 @pytest.mark.asyncio
@@ -211,11 +249,11 @@ async def test_prompt_macros_list_via_trusted_loopback(
 
 @pytest.mark.asyncio
 async def test_sync_trusted_internal_endpoint(
-    client: AsyncClient,
+    admin_client: AsyncClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(settings, "auth_enabled", False)
-    resp = await client.post(
+    resp = await admin_client.post(
         "/api/config/trusted-internal/sync",
         json={"llm_base_url": "http://192.168.70.70:8989/v1", "sd_webui_url": None},
     )
@@ -223,3 +261,16 @@ async def test_sync_trusted_internal_endpoint(
     data = resp.json()
     assert "192.168.70.70" in data.get("ui_hosts", [])
     assert data.get("ip_count", 0) >= 1
+
+
+@pytest.mark.asyncio
+async def test_sync_trusted_internal_requires_admin_without_auth(
+    client: AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "auth_enabled", False)
+    response = await client.post(
+        "/api/config/trusted-internal/sync",
+        json={"llm_base_url": "http://192.168.70.70:8989/v1", "sd_webui_url": None},
+    )
+    assert response.status_code == 503

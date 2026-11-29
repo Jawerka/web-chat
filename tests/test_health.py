@@ -118,9 +118,9 @@ def test_merge_backend_lines_dedupes_buffer_and_file() -> None:
 
 
 @pytest.mark.asyncio
-async def test_health_logs_endpoint(client: AsyncClient) -> None:
+async def test_health_logs_endpoint(admin_client: AsyncClient) -> None:
     """GET /api/health/logs — объединённый журнал."""
-    response = await client.get("/api/health/logs?limit=100")
+    response = await admin_client.get("/api/health/logs?limit=100")
     assert response.status_code == 200
     data = response.json()
     assert "lines" in data

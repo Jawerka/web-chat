@@ -61,6 +61,23 @@ def test_run_filesystem_cleanup_counts(isolated_media_roots: Path) -> None:
     assert "upload_files" in stats
 
 
+def test_run_filesystem_cleanup_never_deletes_upload_files(
+    isolated_media_roots: Path,
+) -> None:
+    """Файловая очистка не знает владельца и ссылки upload, поэтому не удаляет их."""
+    old = isolated_media_roots / "uploads" / "referenced.pdf"
+    old.write_bytes(b"document")
+    old_time = time.time() - 30 * 86400
+    import os
+
+    os.utime(old, (old_time, old_time))
+
+    stats = run_filesystem_cleanup()
+
+    assert stats["upload_files"] == 0
+    assert old.exists()
+
+
 def test_run_filesystem_cleanup_keeps_empty_thumbs(isolated_media_roots: Path) -> None:
     """Пустой thumbs/ не сносится prune после очистки generated."""
     thumbs = isolated_media_roots / "generated" / "thumbs"

@@ -2,20 +2,12 @@
 
 from __future__ import annotations
 
-import asyncio
-import logging
 import uuid
 from typing import Any
 
 from app.api.ws_manager import manager
 from app.db import session as db_session
 from app.services.generation_state import get_generation_state
-
-logger = logging.getLogger(__name__)
-
-_logs_batch: list[str] = []
-_logs_flush_task: asyncio.Task[None] | None = None
-_LOGS_FLUSH_INTERVAL_SEC = 0.4
 
 
 async def emit_progress(conversation_id: uuid.UUID, payload: dict[str, Any]) -> None:
@@ -57,52 +49,3 @@ async def broadcast_gallery_update(
     if extra:
         payload.update(extra)
     await manager.broadcast_system(payload, target_user_id=user_id)
-
-
-async def _flush_logs_batch() -> None:
-    global _logs_batch, _logs_flush_task
-    _logs_flush_task = None
-    if not _logs_batch:
-        return
-    lines = _logs_batch
-    _logs_batch = []
-    await manager.broadcast_system({"type": "logs_append", "lines": lines})
-
-
-def schedule_logs_append(line: str) -> None:
-    """Поставить строку лога в очередь WS (из sync logging.Handler)."""
-    from app.logging_buffer import get_main_event_loop
-
-    global _logs_flush_task
-    try:
-        current_loop = asyncio.get_running_loop()
-    except RuntimeError:
-        current_loop = None
-    loop = current_loop or get_main_event_loop()
-    if loop is None or loop.is_closed() or not loop.is_running():
-        return
-
-    def _append_and_schedule() -> None:
-        global _logs_flush_task
-        _logs_batch.append(line)
-        if _logs_flush_task is None or _logs_flush_task.done():
-            _logs_flush_task = loop.create_task(_delayed_logs_flush())
-
-    try:
-        if current_loop is loop:
-            _append_and_schedule()
-        else:
-            loop.call_soon_threadsafe(_append_and_schedule)
-    except RuntimeError:
-        # Shutdown can close the loop after the running check.
-        return
-
-
-async def _delayed_logs_flush() -> None:
-    try:
-        await asyncio.sleep(_LOGS_FLUSH_INTERVAL_SEC)
-        await _flush_logs_batch()
-    except asyncio.CancelledError:
-        pass
-    except Exception:
-        logger.exception("logs_append broadcast failed")

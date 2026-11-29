@@ -43,6 +43,70 @@
     return app._lightboxUrls[app._lightboxIndex] || app.$.lightboxImg?.src || '';
   }
 
+  const parametersCache = new Map();
+
+  async function fetchParameters(url) {
+    const target = parseMediaGalleryTarget(url);
+    if (target?.source !== 'db') return null;
+    if (!parametersCache.has(target.id)) {
+      parametersCache.set(target.id, fetch(`/media/asset/${encodeURIComponent(target.id)}/parameters`)
+        .then(async (res) => {
+          const body = await res.json().catch(() => ({}));
+          if (!res.ok) throw new Error(body.detail || 'Не удалось загрузить параметры');
+          return body;
+        })
+        .catch((err) => {
+          parametersCache.delete(target.id);
+          throw err;
+        }));
+    }
+    return parametersCache.get(target.id);
+  }
+
+  function safeDownloadName(name, fallback) {
+    const base = String(name || '').split(/[\\/]/).pop().replace(/[<>:"|?*\u0000-\u001f]/g, '_').trim();
+    return base || fallback;
+  }
+
+  async function toggleParameters(app) {
+    const panel = app.$.lightboxParametersPanel;
+    const button = app.$.lightboxParameters;
+    if (!panel || !button) return;
+    const opening = panel.classList.contains('hidden');
+    panel.classList.toggle('hidden', !opening);
+    button.setAttribute('aria-expanded', String(opening));
+    if (!opening) return;
+    const content = app.$.lightboxParametersContent;
+    content.textContent = 'Загрузка…';
+    app.$.lightboxCopySeed.disabled = true;
+    try {
+      const data = await fetchParameters(currentUrl(app));
+      if (!data) {
+        content.textContent = 'Параметры для этого файла недоступны';
+        return;
+      }
+      const rows = [
+        ['Seed', data.seed], ['Шаги', data.steps], ['CFG', data.cfg_scale],
+        ['Sampler', data.sampler], ['Модель', data.model],
+        ['Prompt', data.prompt], ['Negative prompt', data.negative_prompt],
+        ['Параметры', data.parameters],
+      ].filter(([, value]) => value !== null && value !== undefined && value !== '');
+      content.replaceChildren(...(rows.length ? rows.map(([label, value]) => {
+        const item = document.createElement('p');
+        const title = document.createElement('strong');
+        title.textContent = label;
+        const text = document.createElement('span');
+        text.textContent = String(value);
+        item.append(title, text);
+        return item;
+      }) : [document.createTextNode('Для изображения нет параметров генерации')]));
+      app.$.lightboxCopySeed.disabled = !data.seed;
+      app.$.lightboxCopySeed.dataset.seed = data.seed || '';
+    } catch (err) {
+      content.textContent = err.message || 'Не удалось загрузить параметры';
+    }
+  }
+
   function filenameFromUrl(url) {
     try {
       const u = new URL(url, window.location.origin);
@@ -56,7 +120,7 @@
     return `image-${Date.now()}.png`;
   }
 
-  function collectGalleryUrls(app) {
+  function collectGalleryUrls(app, current) {
     const urls = [];
     const seen = new Set();
     const add = (raw) => {
@@ -65,16 +129,19 @@
       seen.add(resolved);
       urls.push(resolved);
     };
-    app.$.chatMessages.querySelectorAll('.message-images img').forEach((img) => {
-      add(img.dataset.url || img.getAttribute('src'));
-    });
-    app.$.chatMessages.querySelectorAll('.message-bubble img, .md-inline-img').forEach((img) => {
-      add(img.dataset.url || img.getAttribute('src'));
-    });
+    const clicked = [...app.$.chatMessages.querySelectorAll('.message-image-frame img, .message-bubble img, .md-inline-img')]
+      .find((img) => mediaFullUrl(img.dataset.url || img.getAttribute('src')) === current);
+    const row = clicked?.closest('.message-row');
+    row?.querySelectorAll('.message-images img, .message-bubble img, .md-inline-img')
+      .forEach((img) => add(img.dataset.url || img.getAttribute('src')));
     return urls;
   }
 
   function updateActions(app) {
+    const hasAsset = parseMediaGalleryTarget(currentUrl(app))?.source === 'db';
+    if (app.$.lightboxParameters) app.$.lightboxParameters.disabled = !hasAsset;
+    if (app.$.lightboxParametersPanel) app.$.lightboxParametersPanel.classList.add('hidden');
+    app.$.lightboxParameters?.setAttribute('aria-expanded', 'false');
     if (app.$.lightboxAttachCurrent) {
       app.$.lightboxAttachCurrent.disabled = !app.currentConvId;
     }
@@ -121,7 +188,7 @@
 
   function open(app, url) {
     const resolved = mediaFullUrl(url);
-    app._lightboxUrls = collectGalleryUrls(app);
+    app._lightboxUrls = collectGalleryUrls(app, resolved);
     if (!app._lightboxUrls.length) {
       app._lightboxUrls = [resolved];
     }
@@ -139,6 +206,8 @@
     app.$.app?.removeAttribute('aria-hidden');
     app._lightboxUrls = [];
     app._lightboxIndex = 0;
+    app.$.lightboxParametersPanel?.classList.add('hidden');
+    app.$.lightboxParameters?.setAttribute('aria-expanded', 'false');
     if (app.$.lightboxAttachCurrent) app.$.lightboxAttachCurrent.disabled = false;
     if (!app.$.convSidebar.classList.contains('open')) {
       document.body.style.overflow = '';
@@ -160,7 +229,8 @@
     const btn = app.$.lightboxSave;
     if (btn) btn.disabled = true;
     try {
-      await downloadMediaFile(url, filenameFromUrl(url));
+      const params = await fetchParameters(url).catch(() => null);
+      await downloadMediaFile(url, safeDownloadName(params?.original_name, filenameFromUrl(url)));
     } catch (err) {
       app.showError(err.message || 'Не удалось скачать изображение');
     } finally {
@@ -190,6 +260,21 @@
       e.stopPropagation();
       const url = currentUrl(app);
       if (url) void app._promoteToUploadsByUrl(url, app.$.lightboxPromote);
+    });
+    app.$.lightboxParameters?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      void toggleParameters(app);
+    });
+    app.$.lightboxCopySeed?.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const seed = app.$.lightboxCopySeed.dataset.seed;
+      if (!seed) return;
+      try {
+        await navigator.clipboard.writeText(seed);
+        app.showSuccess('Seed скопирован');
+      } catch {
+        app.showError('Не удалось скопировать seed');
+      }
     });
     app.$.lightboxOpenSd?.addEventListener('click', (e) => {
       e.stopPropagation();

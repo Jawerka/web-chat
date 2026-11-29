@@ -10,7 +10,6 @@ from app.integrations.llm_client import LLMClient, LLMCompletion
 from app.integrations.tool_definitions import TOOL_DEFINITIONS
 from app.integrations.tool_executor import ToolResult
 from app.services.agent import orchestrator as orchestrator_module
-from app.services.agent import tool_call_handler
 from app.services.agent_orchestrator import AgentOrchestrator
 from tests import test_turn_commit_events
 from tests.helpers import api_create_conversation
@@ -47,7 +46,7 @@ async def test_forbidden_sd_does_not_wait_for_sd_and_next_tool_runs(
         "app.integrations.tools.handlers.build_tool_registry",
         lambda: SimpleNamespace(execute=execute),
     )
-    monkeypatch.setattr(tool_call_handler, "_SD_TOOL_SEMAPHORE", asyncio.Semaphore(0))
+    monkeypatch.setattr("app.integrations.tool_executor._SD_TOOL_SEMAPHORE", asyncio.Semaphore(0))
     allowed_defs = [t for t in TOOL_DEFINITIONS if t["function"]["name"] == "extract_text"]
     monkeypatch.setattr(orchestrator_module, "tools_for_preset_slug", lambda *a, **kw: allowed_defs)
     messages_seen = []

@@ -8,19 +8,34 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
+from app.api.static_assets import register_asset_rev
+
 _ROOT = Path(__file__).resolve().parents[2]
-templates = Jinja2Templates(directory=str(_ROOT / "templates"))
+templates = register_asset_rev(Jinja2Templates(directory=str(_ROOT / "templates")))
 
 router = APIRouter(tags=["pages"])
 
 _CHAT_CACHE_BUST_JS = (
     "chat.js",
+    "chat-appearance.js",
+    "theme-boot.js",
+    "chat-lightbox.js",
     "chat-ws.js",
     "chat-composer.js",
     "chat-messages.js",
+    "chat-presets.js",
+    "chat-settings.js",
+    "chat-preload-models.js",
     "chat/streaming-controller.js",
     "chat/send-controller.js",
     "chat/sidebar-controller.js",
+)
+_CHAT_CACHE_BUST_CSS = (
+    "css/chat-layout.css",
+    "css/chat-composer.css",
+    "css/chat-sidebar.css",
+    "css/chat-messages.css",
+    "css/usability.css",
 )
 
 
@@ -57,7 +72,7 @@ async def chat_page(request: Request) -> HTMLResponse:
             "static_js_v": _static_asset_cache_bust(
                 *(f"js/{name}" for name in _CHAT_CACHE_BUST_JS)
             ),
-            "static_css_v": _static_asset_cache_bust("css/chat-messages.css"),
+            "static_css_v": _static_asset_cache_bust(*_CHAT_CACHE_BUST_CSS),
         },
     )
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from app.integrations.sd_tools import generate_image, get_gallery_async, upscale_images
+from app.integrations.sd_tools import get_gallery_async, upscale_images
 from app.integrations.tools.registry import ToolRegistry
 
 if TYPE_CHECKING:
@@ -12,7 +12,7 @@ if TYPE_CHECKING:
 
 
 async def handle_generate_image(executor: ToolExecutor, args: dict[str, Any]) -> ToolResult:
-    return await executor._run_sd_image_tool(generate_image, args, "generate_image")
+    return await executor._generate_image(args)
 
 
 async def handle_img2img(executor: ToolExecutor, args: dict[str, Any]) -> ToolResult:
@@ -31,7 +31,10 @@ async def handle_get_gallery(executor: ToolExecutor, args: dict[str, Any]) -> To
         # На main loop: без heavy_job_queue и без asyncio.run (asyncpg loop binding).
         text = await executor._with_tool_timeout(
             "get_gallery",
-            get_gallery_async(limit=int(args.get("limit") or 20)),
+            get_gallery_async(
+                limit=int(args.get("limit") or 20),
+                owner_user_id=executor._owner_user_id,
+            ),
         )
     except TimeoutError:
         return executor._tool_timeout_result("get_gallery")

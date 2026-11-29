@@ -431,6 +431,7 @@ class GalleryAssetMeta:
     sd_prompt: str | None = None
     sd_negative: str | None = None
     sd_params: str | None = None
+    conversation_id: uuid.UUID | None = None
 
     @property
     def has_metadata(self) -> bool:
@@ -550,6 +551,7 @@ class MediaAssetRepository:
         cap = max(1, int(limit))
         stmt = select(
             MediaAsset.id,
+            MediaAsset.conversation_id,
             MediaAsset.mime_type,
             MediaAsset.original_name,
             MediaAsset.created_at,
@@ -579,6 +581,7 @@ class MediaAssetRepository:
             rows.append(
                 GalleryAssetMeta(
                     id=row.id,
+                    conversation_id=row.conversation_id,
                     mime_type=row.mime_type,
                     original_name=row.original_name,
                     created_at=row.created_at,
@@ -602,6 +605,7 @@ class MediaAssetRepository:
         """Read a stable UUID-ordered metadata page without image BLOBs."""
         stmt = select(
             MediaAsset.id,
+            MediaAsset.conversation_id,
             MediaAsset.mime_type,
             MediaAsset.original_name,
             MediaAsset.created_at,
@@ -620,6 +624,7 @@ class MediaAssetRepository:
         return [
             GalleryAssetMeta(
                 id=row.id,
+                conversation_id=row.conversation_id,
                 mime_type=row.mime_type,
                 original_name=row.original_name,
                 created_at=row.created_at,

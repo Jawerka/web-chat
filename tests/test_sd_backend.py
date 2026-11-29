@@ -408,3 +408,18 @@ def test_cmd_flags_never_called(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = _install_client(monkeypatch, handler)
     detect_sd_backend(BASE)
     assert not any("cmd-flags" in u for u in calls)
+
+
+@pytest.mark.parametrize("checkpoint", [
+    "NovaFurryAMV60.safetensors", "novaFurryAM_v4029B.safetensors",
+    "animaOfficial_preview3Base.safetensors",
+])
+def test_anima_family_checkpoint_names(checkpoint: str) -> None:
+    assert sd_backend.checkpoint_looks_like_anima(checkpoint)
+
+
+def test_xl_is_not_anima_even_with_stale_anima_preset() -> None:
+    assert not sd_backend.checkpoint_looks_like_anima("novaFurryXL_ilV180A.safetensors")
+    assert sd_backend._resolve_preset(
+        "neo", forge_preset="anima", checkpoint="novaFurryXL_ilV180A.safetensors",
+    ) == "other"

@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 
 import pytest
 
-from app.services.job_queue import HeavyJobQueue, JobCancelled
+from app.services.job_queue import HeavyJobQueue, JobCancelled, QueueCapacityExceeded
 
 
 @pytest.mark.asyncio
@@ -58,4 +59,34 @@ async def test_heavy_job_queue_serializes_with_one_worker() -> None:
         assert results == [1, 2]
         assert order == [1, 2]
     finally:
+        await queue.stop()
+
+
+@pytest.mark.asyncio
+async def test_heavy_job_queue_rejects_when_pending_capacity_is_full() -> None:
+    queue = HeavyJobQueue(workers=1, max_pending=1)
+    await queue.start()
+    started = threading.Event()
+    release = threading.Event()
+
+    def work() -> str:
+        started.set()
+        release.wait(timeout=3)
+        return "done"
+
+    active = asyncio.create_task(queue.run_sync(work, operation="active"))
+    queued = None
+    try:
+        assert await asyncio.to_thread(started.wait, 2)
+        queued = asyncio.create_task(queue.run_sync(lambda: "queued", operation="queued"))
+        for _ in range(50):
+            if queue.pending_count == 1:
+                break
+            await asyncio.sleep(0.01)
+        assert queue.pending_count == 1
+        with pytest.raises(QueueCapacityExceeded, match="Очередь занята"):
+            await queue.run_sync(lambda: "overflow", operation="overflow")
+    finally:
+        release.set()
+        await asyncio.gather(active, *(tuple([queued]) if queued else ()), return_exceptions=True)
         await queue.stop()

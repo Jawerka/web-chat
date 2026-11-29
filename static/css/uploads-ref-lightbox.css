@@ -199,7 +199,7 @@ html:not(.gallery-dark) .uploads-ref-lightbox {
 .uploads-ref-copy.is-copied,
 .uploads-ref-copy-all.is-copied {
   opacity: 1;
-  color: var(--success, #3d9a5f);
+  color: var(--color-success, #3d9a5f);
 }
 
 

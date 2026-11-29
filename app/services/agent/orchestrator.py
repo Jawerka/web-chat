@@ -34,7 +34,6 @@ from app.services.agent import tool_call_handler as tch
 from app.services.agent.llm_user_parts import llm_user_parts
 from app.services.agent.rag_injector import apply_macros_and_rag_to_system
 from app.services.agent.regenerate_turn import run_regenerate_turn as execute_regenerate_turn
-from app.services.agent.tool_call_handler import _SD_TOOL_SEMAPHORE
 from app.services.agent.types import AgentTurnResult, EventEmitter
 from app.services.attachment_service import AttachmentService
 from app.services.llm_context import budget_llm_messages
@@ -64,7 +63,6 @@ from app.services.user_progress import (
     STAGE_LLM_TOOLS,
     STAGE_WD_TAGGER,
     build_progress,
-    is_sd_tool,
 )
 
 logger = logging.getLogger(__name__)
@@ -694,11 +692,7 @@ class AgentOrchestrator:
                         async def _run() -> ToolResult:
                             return await tools.run(name, args)
 
-                        if is_sd_tool(name):
-                            async with _SD_TOOL_SEMAPHORE:
-                                result = await _run()
-                        else:
-                            result = await _run()
+                        result = await _run()
                         result_content = result.content
                         result_urls = list(result.image_urls)
                     except Exception as exc:

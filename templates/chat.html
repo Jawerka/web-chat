@@ -6,13 +6,14 @@
   <meta name="theme-color" content="#0f1419">
   <title>{{ title }}</title>
   <link rel="icon" href="/favicon.ico" type="image/svg+xml">
-  <link rel="stylesheet" href="/static/css/tokens.css">
-  <link rel="stylesheet" href="/static/css/chat-layout.css">
-  <link rel="stylesheet" href="/static/css/shared-ui.css">
-  <link rel="stylesheet" href="/static/css/chat-sidebar.css">
-  <link rel="stylesheet" href="/static/css/chat-composer.css">
+  <link rel="stylesheet" href="/static/css/tokens.css?v={{ asset_rev }}">
+  <link rel="stylesheet" href="/static/css/chat-layout.css?v={{ static_css_v }}">
+  <link rel="stylesheet" href="/static/css/shared-ui.css?v={{ asset_rev }}">
+  <link rel="stylesheet" href="/static/css/chat-sidebar.css?v={{ static_css_v }}">
+  <link rel="stylesheet" href="/static/css/chat-composer.css?v={{ static_css_v }}">
   <link rel="stylesheet" href="/static/css/chat-messages.css?v={{ static_css_v }}">
-  <script src="/static/js/theme-boot.js" data-theme-mode="chat"></script>
+  <link rel="stylesheet" href="/static/css/usability.css?v={{ static_css_v }}">
+  <script src="/static/js/theme-boot.js?v={{ static_js_v }}" data-theme-mode="chat"></script>
 </head>
 <body>
   <div class="sidebar-backdrop hidden" id="sidebar-backdrop" aria-hidden="true"></div>
@@ -119,39 +120,132 @@
             <rect x="14" y="14" width="7" height="7" rx="1"></rect>
           </svg>
         </a>
-        <a href="/gallery/uploads" class="icon-btn small floating" title="Галерея загрузок" aria-label="Галерея загрузок">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-            <polyline points="17 8 12 3 7 8"/>
-            <line x1="12" y1="3" x2="12" y2="15"/>
-          </svg>
-        </a>
-        <a href="/macros" class="icon-btn small floating" title="Быстрые промпты (@alias)" aria-label="Быстрые промпты">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M4 7h16M4 12h10M4 17h16"/>
-            <path d="M18 10l2 2-2 2"/>
-          </svg>
-        </a>
-        <a href="/health" id="logs-btn" class="icon-btn small floating" title="Состояние сервисов и журнал" aria-label="Состояние сервисов и журнал">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
-            <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
-            <line x1="8" y1="7" x2="16" y2="7"></line>
-            <line x1="8" y1="11" x2="14" y2="11"></line>
-          </svg>
-        </a>
+        <div class="sidebar-more-wrap">
+          <button type="button" class="icon-btn small floating" id="sidebar-more-btn"
+            title="Ещё страницы" aria-label="Ещё страницы" aria-haspopup="menu"
+            aria-expanded="false" aria-controls="sidebar-more-menu">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>
+          </button>
+          <div class="sidebar-more-menu hidden" id="sidebar-more-menu" role="menu" aria-label="Дополнительные страницы">
+            <a href="/gallery/uploads" role="menuitem">Галерея загрузок</a>
+            <a href="/macros" role="menuitem">Быстрые промпты</a>
+            <a href="/health" id="logs-btn" role="menuitem">Состояние сервисов и журнал</a>
+          </div>
+        </div>
       </div>
     </aside>
 
     <main class="chat-panel">
-      <button type="button" class="mobile-menu-btn" id="menu-btn" title="Меню" aria-label="Меню">
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12h18M3 6h18M3 18h18"/></svg>
-      </button>
+      <header class="mobile-chat-header" id="mobile-chat-header">
+        <button type="button" class="mobile-menu-btn" id="menu-btn" title="Список бесед" aria-label="Открыть список бесед">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 12h18M3 6h18M3 18h18"/></svg>
+        </button>
+        <span class="mobile-chat-title" id="mobile-chat-title">Новая беседа</span>
+        <button type="button" class="mobile-conv-menu" id="mobile-conv-menu"
+          title="Действия с беседой" aria-label="Действия с беседой"
+          aria-haspopup="menu" aria-expanded="false" disabled>
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>
+        </button>
+      </header>
 
-      <div class="chat-preset-toolbar hidden" id="chat-preset-toolbar" aria-label="Пресет для следующего сообщения">
+      <div class="chat-body" id="chat-body">
+        <div class="chat-drop-overlay hidden" id="chat-drop-overlay" aria-hidden="true">
+          <div class="chat-drop-overlay-panel">
+            <svg class="chat-drop-overlay-icon" viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+              <polyline points="17 8 12 3 7 8"/>
+              <line x1="12" y1="3" x2="12" y2="15"/>
+            </svg>
+            <p class="chat-drop-overlay-title" id="chat-drop-overlay-title">Отпустите для прикрепления</p>
+            <p class="chat-drop-overlay-hint">Изображения · PDF · DOCX · TXT · CSV</p>
+          </div>
+        </div>
+        <div class="upload-toast hidden" id="upload-toast" role="status" aria-live="polite"></div>
+        <div class="error-banner hidden" id="error-banner" role="alert">
+          <div class="error-banner-content">
+            <svg class="error-banner-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+            <span class="error-banner-text" id="error-banner-text"></span>
+          </div>
+        <button type="button" class="error-banner-retry hidden" id="error-banner-retry" title="Повторить подключение">
+          Повторить
+        </button>
+          <button type="button" class="error-banner-btn" id="error-banner-close" title="Закрыть" aria-label="Закрыть">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+
+        <div class="placeholder empty-state" id="placeholder">
+          <div class="placeholder-icon empty-state-icon">
+            <svg class="robot-icon" viewBox="0 0 24 24" width="72" height="72" aria-hidden="true">
+              <defs>
+                <linearGradient id="accentGrad" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0%" stop-color="#06b6d4"/>
+                  <stop offset="100%" stop-color="#8b5cf6"/>
+                </linearGradient>
+              </defs>
+              <path fill="none" stroke="url(#accentGrad)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"
+                d="M12 3a2 2 0 0 0-1 3.732V8H8c-3.2 0-4 2.667-4 4v7c0 .667.4 2 2 2h1v-4a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1v4h1c1.6 0 2-1.333 2-2v-7c0-3.2-2.667-4-4-4h-3V6.732A2 2 0 0 0 12 3z"/>
+              <circle cx="9" cy="13" r="1.2" fill="#22d3ee"/>
+              <circle cx="15" cy="13" r="1.2" fill="#22d3ee"/>
+            </svg>
+          </div>
+          <h3 class="placeholder-title empty-state-title type-title">Добро пожаловать</h3>
+          <p class="placeholder-text empty-state-text type-meta">Создайте беседу и начните диалог с ассистентом</p>
+          <ul class="placeholder-hints type-hint" aria-label="Подсказки">
+            <li>Текст, изображения и документы (PDF, DOCX)</li>
+            <li>Генерация картинок через Stable Diffusion</li>
+            <li>Пресеты задают режим: чат, txt2img, img2img, документы</li>
+          </ul>
+          <button type="button" class="btn btn-primary btn-cta" id="placeholder-new-chat">Создать беседу</button>
+        </div>
+
+        <div class="chat-history hidden" id="chat-history">
+          <div class="chat-history-scroll styled-scrollbar">
+            <div class="chat-messages-wrap">
+              <div class="chat-messages" id="chat-messages"></div>
+            </div>
+          </div>
+          <div class="chat-composer-edge-fade" aria-hidden="true"></div>
+          <button type="button" class="scroll-to-bottom-btn" id="scroll-to-bottom-btn" title="Вниз" aria-label="Вниз">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+          </button>
+        </div>
+
+        <div class="chat-composer hidden" id="chat-composer">
+          <div class="chat-composer-card ui-card">
+            <div class="edit-mode-banner hidden" id="edit-mode-banner" role="status" aria-live="polite">
+              <span id="edit-mode-label">Редактирование сообщения</span>
+              <button type="button" class="edit-mode-cancel" id="edit-mode-cancel">Отмена</button>
+            </div>
+            <div class="composer-attachments-zone">
+              <div class="attachment-strip hidden" id="attachment-strip"></div>
+              <div class="document-rag-preview hidden" id="document-rag-preview" aria-live="polite" aria-label="Фрагменты документов"></div>
+            </div>
+            <div class="composer-input-row" id="drop-zone">
+              <div class="composer-toolbar composer-toolbar--start" aria-label="Вложения и промпты">
+                <label class="attach-btn btn-icon composer-tool-btn" title="Прикрепить файлы" aria-label="Прикрепить файлы">
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+                  <input type="file" id="file-input" class="attach-btn-file-input" multiple
+                    accept="image/jpeg,image/png,image/webp,image/gif,image/*,application/pdf,.docx,text/plain,text/csv">
+                </label>
+                <button type="button" class="macro-insert-btn btn-icon composer-tool-btn" id="macro-insert-btn" title="Вставить @промпт" aria-label="Быстрые промпты" disabled>
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 8h10M7 12h6M7 16h8"/><circle cx="17" cy="8" r="3"/></svg>
+                </button>
+              </div>
+              <div class="chat-input-wrap composer-input-wrap">
+                <textarea id="user-input" class="chat-input" rows="1" placeholder="Сообщение" title="Enter — отправить, Shift+Enter — новая строка" disabled autocomplete="off" spellcheck="true"></textarea>
+                <div class="macro-mention-list hidden" id="macro-mention-list" role="listbox" aria-label="Подсказки @alias"></div>
+</div>
+      <div class="chat-preset-toolbar hidden" id="chat-preset-toolbar" aria-label="Режим следующего сообщения">
         <div class="chat-preset-toolbar-row">
-          <div class="preset-select-wrap chat-preset-select-wrap">
-            <select class="preset-select form-input chat-preset-select" id="chat-preset-select" aria-label="Пресет для следующего сообщения" disabled></select>
+          <div class="mode-segments" id="chat-mode-segments" role="group" aria-label="Режим">
+            <button type="button" data-mode-slug="default" aria-pressed="false" disabled>Чат</button>
+            <button type="button" data-mode-slug="image_gen" aria-pressed="false" disabled>Создать</button>
+            <button type="button" data-mode-slug="img2img" aria-pressed="false" disabled>Изменить</button>
+            <button type="button" data-mode-slug="document_analysis" aria-pressed="false" disabled>Документы</button>
+          </div>
+          <div class="preset-select-wrap chat-preset-select-wrap composer-mode-select">
+            <select class="preset-select form-input chat-preset-select" id="chat-preset-select" aria-label="Режим следующего сообщения" disabled></select>
             <span class="preset-select-chevron" aria-hidden="true">
               <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
             </span>
@@ -241,90 +335,6 @@
         </div>
       </div>
 
-      <div class="chat-body" id="chat-body">
-        <div class="chat-drop-overlay hidden" id="chat-drop-overlay" aria-hidden="true">
-          <div class="chat-drop-overlay-panel">
-            <svg class="chat-drop-overlay-icon" viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-              <polyline points="17 8 12 3 7 8"/>
-              <line x1="12" y1="3" x2="12" y2="15"/>
-            </svg>
-            <p class="chat-drop-overlay-title" id="chat-drop-overlay-title">Отпустите для прикрепления</p>
-            <p class="chat-drop-overlay-hint">Изображения · PDF · DOCX · TXT · CSV</p>
-          </div>
-        </div>
-        <div class="upload-toast hidden" id="upload-toast" role="status" aria-live="polite"></div>
-        <div class="error-banner hidden" id="error-banner" role="alert">
-          <div class="error-banner-content">
-            <svg class="error-banner-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
-            <span class="error-banner-text" id="error-banner-text"></span>
-          </div>
-        <button type="button" class="error-banner-retry hidden" id="error-banner-retry" title="Повторить подключение">
-          Повторить
-        </button>
-          <button type="button" class="error-banner-btn" id="error-banner-close" title="Закрыть" aria-label="Закрыть">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
-          </button>
-        </div>
-
-        <div class="placeholder empty-state" id="placeholder">
-          <div class="placeholder-icon empty-state-icon">
-            <svg class="robot-icon" viewBox="0 0 24 24" width="72" height="72" aria-hidden="true">
-              <defs>
-                <linearGradient id="accentGrad" x1="0" y1="0" x2="1" y2="1">
-                  <stop offset="0%" stop-color="#06b6d4"/>
-                  <stop offset="100%" stop-color="#8b5cf6"/>
-                </linearGradient>
-              </defs>
-              <path fill="none" stroke="url(#accentGrad)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"
-                d="M12 3a2 2 0 0 0-1 3.732V8H8c-3.2 0-4 2.667-4 4v7c0 .667.4 2 2 2h1v-4a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1v4h1c1.6 0 2-1.333 2-2v-7c0-3.2-2.667-4-4-4h-3V6.732A2 2 0 0 0 12 3z"/>
-              <circle cx="9" cy="13" r="1.2" fill="#22d3ee"/>
-              <circle cx="15" cy="13" r="1.2" fill="#22d3ee"/>
-            </svg>
-          </div>
-          <h3 class="placeholder-title empty-state-title type-title">Добро пожаловать</h3>
-          <p class="placeholder-text empty-state-text type-meta">Создайте беседу и начните диалог с ассистентом</p>
-          <ul class="placeholder-hints type-hint" aria-label="Подсказки">
-            <li>Текст, изображения и документы (PDF, DOCX)</li>
-            <li>Генерация картинок через Stable Diffusion</li>
-            <li>Пресеты задают режим: чат, txt2img, img2img, документы</li>
-          </ul>
-          <button type="button" class="btn btn-primary btn-cta" id="placeholder-new-chat">Создать беседу</button>
-        </div>
-
-        <div class="chat-history hidden" id="chat-history">
-          <div class="chat-history-scroll styled-scrollbar">
-            <div class="chat-messages-wrap">
-              <div class="chat-messages" id="chat-messages"></div>
-            </div>
-          </div>
-          <div class="chat-composer-edge-fade" aria-hidden="true"></div>
-          <button type="button" class="scroll-to-bottom-btn" id="scroll-to-bottom-btn" title="Вниз" aria-label="Вниз">
-            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
-          </button>
-        </div>
-
-        <div class="chat-composer hidden" id="chat-composer">
-          <div class="chat-composer-card ui-card">
-            <div class="composer-attachments-zone">
-              <div class="attachment-strip hidden" id="attachment-strip"></div>
-              <div class="document-rag-preview hidden" id="document-rag-preview" aria-live="polite" aria-label="Фрагменты документов"></div>
-            </div>
-            <div class="composer-input-row" id="drop-zone">
-              <div class="composer-toolbar composer-toolbar--start" aria-label="Вложения и промпты">
-                <label class="attach-btn btn-icon composer-tool-btn" title="Прикрепить файлы" aria-label="Прикрепить файлы">
-                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
-                  <input type="file" id="file-input" class="attach-btn-file-input" multiple
-                    accept="image/jpeg,image/png,image/webp,image/gif,image/*,application/pdf,.docx,text/plain,text/csv">
-                </label>
-                <button type="button" class="macro-insert-btn btn-icon composer-tool-btn" id="macro-insert-btn" title="Вставить @промпт" aria-label="Быстрые промпты" disabled>
-                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 8h10M7 12h6M7 16h8"/><circle cx="17" cy="8" r="3"/></svg>
-                </button>
-              </div>
-              <div class="chat-input-wrap composer-input-wrap">
-                <textarea id="user-input" class="chat-input" rows="1" placeholder="Сообщение" title="Enter — отправить, Shift+Enter — новая строка" disabled autocomplete="off" spellcheck="true"></textarea>
-                <div class="macro-mention-list hidden" id="macro-mention-list" role="listbox" aria-label="Подсказки @alias"></div>
-</div>
               <div class="composer-toolbar composer-toolbar--end" aria-label="Действия">
                 <div class="composer-tools-wrap">
                   <button
@@ -399,15 +409,33 @@
         <header class="panel-header settings-panel-header">
           <div class="settings-panel-heading">
             <h2 class="type-title">Настройки</h2>
-            <p class="settings-panel-subtitle type-meta">Беседа, модель и интерфейс</p>
+            <p class="settings-panel-subtitle type-meta">Название и режим — для беседы; внешний вид и адреса — для этого браузера. Модель SD и инструкции режимов — общие.</p>
           </div>
           <button type="button" id="settings-close" class="icon-btn panel-close-btn" title="Закрыть" aria-label="Закрыть">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 6L6 18M6 6l12 12"/></svg>
           </button>
         </header>
+        <nav class="settings-nav" aria-label="Разделы настроек">
+          <div class="settings-nav-group" role="group" aria-label="Беседа">
+            <span class="settings-nav-group-label">Беседа</span>
+            <button type="button" data-settings-target="settings-conversation">Параметры беседы</button>
+          </div>
+          <div class="settings-nav-group" role="group" aria-label="Этот браузер">
+            <span class="settings-nav-group-label">Этот браузер</span>
+            <button type="button" data-settings-target="settings-llm">Модель чата</button>
+            <button type="button" data-settings-target="settings-sd">Изображения</button>
+            <button type="button" data-settings-target="settings-interface">Интерфейс</button>
+          </div>
+          <div class="settings-nav-group" role="group" aria-label="Серверные настройки и аккаунт">
+            <span class="settings-nav-group-label">Сервер и аккаунт</span>
+            <button type="button" data-settings-target="settings-account-section">Аккаунт</button>
+            <button type="button" data-settings-target="settings-admin-section">Пользователи</button>
+            <button type="button" data-settings-target="settings-presets">Инструкции режимов</button>
+          </div>
+        </nav>
         <div class="settings-content styled-scrollbar">
           <section class="settings-section ui-card">
-            <h3 class="settings-section-title">Беседа</h3>
+            <h3 class="settings-section-title" id="settings-conversation" tabindex="-1">Беседа</h3>
             <label class="settings-field-label" for="settings-chat-title">Название</label>
             <div class="settings-inline-row settings-inline-row--title">
               <input
@@ -449,11 +477,12 @@
           </section>
 
           <section class="settings-section ui-card">
-            <h3 class="settings-section-title">Модель LLM</h3>
+            <h3 class="settings-section-title" id="settings-llm" tabindex="-1">Модель чата</h3>
+            <p class="form-hint settings-section-lead">Адрес API и автовыбор модели хранятся в настройках этого браузера.</p>
             <div class="settings-service-meta">
               <span class="conn-status disconnected" id="conn-status" title="Офлайн"></span>
               <span class="conn-status-label" id="conn-status-label">Офлайн</span>
-              <span class="settings-service-meta-hint">чат · WebSocket</span>
+              <span class="settings-service-meta-hint">Подключение к беседе · не статус LLM</span>
             </div>
             <label class="settings-field-label" for="llm-base-url-input">Адрес API</label>
             <input
@@ -481,7 +510,8 @@
           </section>
 
           <section class="settings-section ui-card">
-            <h3 class="settings-section-title">Stable Diffusion</h3>
+            <h3 class="settings-section-title" id="settings-sd" tabindex="-1">Генерация изображений</h3>
+            <p class="form-hint settings-section-lead">Адрес WebUI сохраняется в этом браузере; выбранный checkpoint применяется глобально в WebUI.</p>
             <label class="settings-field-label" for="sd-webui-url-input">Адрес WebUI</label>
             <input
               type="url"
@@ -509,6 +539,63 @@
             <p class="form-hint settings-sd-hint-primary">Automatic1111 / Forge — для инструмента генерации изображений.</p>
             <p class="form-hint settings-sd-hint-secondary">Модель применяется глобально в WebUI и используется для следующих генераций.</p>
             <p class="form-hint settings-trusted-hint hidden" id="trusted-internal-hint"></p>
+          </section>
+
+          <section class="settings-section ui-card">
+            <h3 class="settings-section-title" id="settings-interface" tabindex="-1">Интерфейс</h3>
+            <p class="form-hint settings-section-lead">Тема, размер шрифта и уведомления сохраняются только в этом браузере.</p>
+            <label class="settings-field-label" for="font-size">Размер шрифта</label>
+            <div class="font-size-control settings-font-control">
+              <button type="button" class="font-size-btn" id="font-size-decrease" title="Уменьшить" aria-label="Уменьшить">−</button>
+              <input type="number" id="font-size" class="form-input font-size-input" value="14" min="8" max="20" step="1" aria-label="Размер шрифта">
+              <span class="font-size-unit">px</span>
+              <button type="button" class="font-size-btn" id="font-size-increase" title="Увеличить" aria-label="Увеличить">+</button>
+            </div>
+            <button type="button" class="settings-row-btn theme-toggle-btn" id="theme-toggle" title="Сменить тему">
+              <span class="settings-row-btn-icon" aria-hidden="true">
+                <svg class="icon-sun" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>
+                <svg class="icon-moon hidden" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+              </span>
+              <span class="settings-row-btn-text">
+                <span class="settings-row-btn-title" id="theme-toggle-label">Светлая тема</span>
+                <span class="settings-row-btn-desc">Нажмите, чтобы переключить</span>
+              </span>
+              <svg class="settings-row-chevron" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
+            </button>
+            <label class="settings-field-label" for="theme-select">Цветовая схема</label>
+            <select id="theme-select" class="form-input settings-field-input" aria-label="Цветовая схема">
+              <option value="light">Светлая</option>
+              <option value="dark">Тёмная</option>
+              <option value="system">Системная</option>
+            </select>
+            <label class="settings-toggle-row" for="settings-task-sound">
+              <span class="settings-toggle-text">
+                <span class="settings-toggle-title">Звук при завершении</span>
+                <span class="settings-toggle-desc">Короткий сигнал, когда ответ готов</span>
+              </span>
+              <input type="checkbox" id="settings-task-sound" class="settings-toggle-input" checked>
+              <span class="settings-toggle-track" aria-hidden="true"></span>
+            </label>
+            <label class="settings-toggle-row" for="settings-task-notify">
+              <span class="settings-toggle-text">
+                <span class="settings-toggle-title">Системные уведомления</span>
+                <span class="settings-toggle-desc">Chrome на Windows и мобильных (после разрешения)</span>
+              </span>
+              <input type="checkbox" id="settings-task-notify" class="settings-toggle-input" checked>
+              <span class="settings-toggle-track" aria-hidden="true"></span>
+            </label>
+            <label class="settings-toggle-row hidden" for="settings-wd-tagger" id="settings-wd-tagger-row">
+              <span class="settings-toggle-text">
+                <span class="settings-toggle-title">WD14 теги изображений</span>
+                <span class="settings-toggle-desc">Распознавание тегов для прикреплённых картинок перед отправкой в LLM</span>
+              </span>
+              <input type="checkbox" id="settings-wd-tagger" class="settings-toggle-input" checked>
+              <span class="settings-toggle-track" aria-hidden="true"></span>
+            </label>
+            <p class="form-hint" id="settings-notify-permission-hint" role="status">Не запрошено</p>
+            <button type="button" class="settings-inline-btn" id="settings-notify-permission-btn">
+              Разрешить уведомления в браузере
+            </button>
           </section>
 
           <section class="settings-section ui-card hidden" id="settings-account-section" aria-label="Аккаунт">
@@ -560,58 +647,8 @@
             </form>
           </section>
 
-          <section class="settings-section ui-card">
-            <h3 class="settings-section-title">Интерфейс</h3>
-            <label class="settings-field-label" for="font-size">Размер шрифта</label>
-            <div class="font-size-control settings-font-control">
-              <button type="button" class="font-size-btn" id="font-size-decrease" title="Уменьшить" aria-label="Уменьшить">−</button>
-              <input type="number" id="font-size" class="form-input font-size-input" value="14" min="8" max="20" step="1" aria-label="Размер шрифта">
-              <span class="font-size-unit">px</span>
-              <button type="button" class="font-size-btn" id="font-size-increase" title="Увеличить" aria-label="Увеличить">+</button>
-            </div>
-            <button type="button" class="settings-row-btn theme-toggle-btn" id="theme-toggle" title="Сменить тему">
-              <span class="settings-row-btn-icon" aria-hidden="true">
-                <svg class="icon-sun" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>
-                <svg class="icon-moon hidden" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
-              </span>
-              <span class="settings-row-btn-text">
-                <span class="settings-row-btn-title" id="theme-toggle-label">Светлая тема</span>
-                <span class="settings-row-btn-desc">Нажмите, чтобы переключить</span>
-              </span>
-              <svg class="settings-row-chevron" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="9 18 15 12 9 6"/></svg>
-            </button>
-            <label class="settings-toggle-row" for="settings-task-sound">
-              <span class="settings-toggle-text">
-                <span class="settings-toggle-title">Звук при завершении</span>
-                <span class="settings-toggle-desc">Короткий сигнал, когда ответ готов</span>
-              </span>
-              <input type="checkbox" id="settings-task-sound" class="settings-toggle-input" checked>
-              <span class="settings-toggle-track" aria-hidden="true"></span>
-            </label>
-            <label class="settings-toggle-row" for="settings-task-notify">
-              <span class="settings-toggle-text">
-                <span class="settings-toggle-title">Системные уведомления</span>
-                <span class="settings-toggle-desc">Chrome на Windows и мобильных (после разрешения)</span>
-              </span>
-              <input type="checkbox" id="settings-task-notify" class="settings-toggle-input" checked>
-              <span class="settings-toggle-track" aria-hidden="true"></span>
-            </label>
-            <label class="settings-toggle-row hidden" for="settings-wd-tagger" id="settings-wd-tagger-row">
-              <span class="settings-toggle-text">
-                <span class="settings-toggle-title">WD14 теги изображений</span>
-                <span class="settings-toggle-desc">Распознавание тегов для прикреплённых картинок перед отправкой в LLM</span>
-              </span>
-              <input type="checkbox" id="settings-wd-tagger" class="settings-toggle-input" checked>
-              <span class="settings-toggle-track" aria-hidden="true"></span>
-            </label>
-            <p class="form-hint" id="settings-notify-permission-hint" role="status">Не запрошено</p>
-            <button type="button" class="settings-inline-btn" id="settings-notify-permission-btn">
-              Разрешить уведомления в браузере
-            </button>
-          </section>
-
           <section class="settings-section settings-section--preset ui-card">
-            <h3 class="settings-section-title">Пресеты</h3>
+            <h3 class="settings-section-title" id="settings-presets" tabindex="-1">Инструкции режимов</h3>
             <p class="form-hint settings-section-lead">Глобальные инструкции на сервере — для всех бесед с этим пресетом.</p>
             <label class="settings-field-label" for="preset-select">Редактируемый пресет</label>
             <div class="preset-select-wrap">
@@ -649,6 +686,7 @@
             title="Сохранить настройки"
             aria-label="Сохранить настройки"
           >
+            <span class="settings-save-label">Сохранить настройки</span>
             <svg class="settings-save-icon settings-save-icon--disk" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
               <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/>
               <polyline points="17 21 17 13 7 13 7 21"/>
@@ -716,6 +754,9 @@
         <line x1="12" y1="3" x2="12" y2="15"/>
       </svg>
     </button>
+    <button type="button" class="lightbox-action lightbox-parameters" id="lightbox-parameters" title="Параметры генерации" aria-label="Параметры генерации" aria-expanded="false">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>
+    </button>
     <button type="button" class="lightbox-close" id="lightbox-close" title="Закрыть" aria-label="Закрыть">
       <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6L6 18M6 6l12 12"/></svg>
     </button>
@@ -727,41 +768,47 @@
       </div>
       <img id="lightbox-img" alt="" decoding="async">
     </div>
+    <aside class="lightbox-parameters-panel hidden" id="lightbox-parameters-panel" aria-label="Параметры генерации">
+      <div class="lightbox-parameters-heading"><strong>Параметры</strong><button type="button" id="lightbox-copy-seed" disabled>Копировать seed</button></div>
+      <div id="lightbox-parameters-content" class="lightbox-parameters-content">Загрузка…</div>
+    </aside>
   </div>
 
   <div class="toast-stack" id="toast-stack" aria-live="polite" aria-relevant="additions"></div>
 
-  <script src="/static/js/storage-migrate.js"></script>
+  <script src="/static/js/storage-migrate.js?v={{ asset_rev }}"></script>
   <script src="/static/js/dom-utils.js?v={{ static_js_v }}-uuid-http1"></script>
-  <script src="/static/js/dompurify.min.js"></script>
-  <script src="/static/js/markdown.js"></script>
-  <script src="/static/js/datetime.js"></script>
-  <script src="/static/js/app-toast.js"></script>
-  <script src="/static/js/app-log.js"></script>
-  <script src="/static/js/prompt-macros.js"></script>
-  <script src="/static/js/media-urls.js"></script>
-  <script src="/static/js/lightbox-image.js"></script>
-  <script src="/static/js/lightbox-viewer.js"></script>
-  <script src="/static/js/task-notifications.js"></script>
-  <script src="/static/js/chat-labels.js"></script>
-  <script src="/static/js/chat-message-blocks.js"></script>
-  <script src="/static/js/chat-scroll.js"></script>
+  <script src="/static/js/dompurify.min.js?v={{ asset_rev }}"></script>
+  <script src="/static/vendor/markdown-it.min.js?v={{ static_js_v }}-md14"></script>
+  <script src="/static/js/markdown.js?v={{ static_js_v }}-md14"></script>
+  <script src="/static/js/datetime.js?v={{ asset_rev }}"></script>
+  <script src="/static/js/app-toast.js?v={{ asset_rev }}"></script>
+  <script src="/static/js/app-confirm.js?v={{ asset_rev }}"></script>
+  <script src="/static/js/app-log.js?v={{ asset_rev }}"></script>
+  <script src="/static/js/prompt-macros.js?v={{ asset_rev }}"></script>
+  <script src="/static/js/media-urls.js?v={{ asset_rev }}"></script>
+  <script src="/static/js/lightbox-image.js?v={{ asset_rev }}"></script>
+  <script src="/static/js/lightbox-viewer.js?v={{ asset_rev }}"></script>
+  <script src="/static/js/task-notifications.js?v={{ asset_rev }}"></script>
+  <script src="/static/js/chat-labels.js?v={{ asset_rev }}"></script>
+  <script src="/static/js/chat-message-blocks.js?v={{ asset_rev }}"></script>
+  <script src="/static/js/chat-scroll.js?v={{ asset_rev }}"></script>
   <script src="/static/js/chat-messages.js?v={{ static_js_v }}"></script>
-  <script src="/static/js/chat-settings.js"></script>
-  <script src="/static/js/chat-appearance.js"></script>
-  <script src="/static/js/chat-logs.js"></script>
-  <script src="/static/js/chat-presets.js"></script>
-  <script src="/static/js/conv-title-format.js"></script>
-  <script src="/static/js/base-reconnecting-socket.js"></script>
+  <script src="/static/js/chat-settings.js?v={{ static_js_v }}"></script>
+  <script src="/static/js/chat-appearance.js?v={{ static_js_v }}"></script>
+  <script src="/static/js/chat-logs.js?v={{ asset_rev }}"></script>
+  <script src="/static/js/chat-presets.js?v={{ static_js_v }}"></script>
+  <script src="/static/js/conv-title-format.js?v={{ asset_rev }}"></script>
+  <script src="/static/js/base-reconnecting-socket.js?v={{ asset_rev }}"></script>
   <script src="/static/js/chat-ws.js?v={{ static_js_v }}"></script>
-  <script src="/static/js/chat-auth.js"></script>
+  <script src="/static/js/chat-auth.js?v={{ asset_rev }}"></script>
   <script src="/static/js/chat-composer.js?v={{ static_js_v }}-uuid-http1"></script>
-  <script src="/static/js/chat-preload-models.js"></script>
-  <script src="/static/js/chat-conversations.js"></script>
-  <script src="/static/js/gallery-sd-bridge.js"></script>
-  <script src="/static/js/chat-lightbox.js"></script>
-  <script src="/static/js/chat-img2img-preset.js"></script>
-  <script src="/static/js/chat/constants.js"></script>
+  <script src="/static/js/chat-preload-models.js?v={{ static_js_v }}"></script>
+  <script src="/static/js/chat-conversations.js?v={{ static_js_v }}-new-chat-043"></script>
+  <script src="/static/js/gallery-sd-bridge.js?v={{ asset_rev }}"></script>
+  <script src="/static/js/chat-lightbox.js?v={{ static_js_v }}"></script>
+  <script src="/static/js/chat-img2img-preset.js?v={{ asset_rev }}"></script>
+  <script src="/static/js/chat/constants.js?v={{ asset_rev }}"></script>
   <script src="/static/js/chat/streaming-controller.js?v={{ static_js_v }}"></script>
   <script src="/static/js/chat/send-controller.js?v={{ static_js_v }}-uuid-http1"></script>
   <script src="/static/js/chat/sidebar-controller.js?v={{ static_js_v }}"></script>

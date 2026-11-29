@@ -4,12 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{ title }} — web-chat</title>
-  <link rel="stylesheet" href="/static/css/tokens.css">
-  <link rel="stylesheet" href="/static/css/chat-layout.css">
-  <link rel="stylesheet" href="/static/css/shared-ui.css">
-  <link rel="stylesheet" href="/static/css/chat-sidebar.css">
-  <link rel="stylesheet" href="/static/css/macros-page.css">
-  <script src="/static/js/theme-boot.js" data-theme-mode="gallery"></script>
+  <link rel="stylesheet" href="/static/css/tokens.css?v={{ asset_rev }}">
+  <link rel="stylesheet" href="/static/css/chat-layout.css?v={{ asset_rev }}">
+  <link rel="stylesheet" href="/static/css/shared-ui.css?v={{ asset_rev }}">
+  <link rel="stylesheet" href="/static/css/chat-sidebar.css?v={{ asset_rev }}">
+  <link rel="stylesheet" href="/static/css/macros-page.css?v={{ asset_rev }}">
+  <script src="/static/js/theme-boot.js?v={{ asset_rev }}" data-theme-mode="gallery"></script>
 </head>
 <body class="macros-body styled-scrollbar">
 
@@ -53,7 +53,8 @@
     </nav>
   </div>
 
-  <script src="/static/js/dom-utils.js"></script>
-  <script src="/static/js/macros-page.js"></script>
+  <script src="/static/js/dom-utils.js?v={{ asset_rev }}"></script>
+  <script src="/static/js/app-confirm.js?v={{ asset_rev }}"></script>
+  <script src="/static/js/macros-page.js?v={{ asset_rev }}"></script>
 </body>
 </html>

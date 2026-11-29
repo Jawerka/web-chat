@@ -9,6 +9,7 @@ backup_list_archives() {
   [[ -d "$dir" ]] || return 0
   find "$dir" -maxdepth 1 -type f \( \
     -name "${WEB_CHAT_DB_BACKUP_PREFIX}-*.tar.gz" \
+    -o -name "${WEB_CHAT_DB_BACKUP_PREFIX}-*.tar.gz.age" \
     -o -name "web-chat-backup-*.tar.gz" \
     -o -name "web-chat-pg-backup-*.tar.gz" \
     \) 2>/dev/null | sort -r

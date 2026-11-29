@@ -172,6 +172,23 @@ async def client(tmp_path: Path) -> AsyncIterator[AsyncClient]:
 
 
 @pytest.fixture
+def admin_client(client: AsyncClient) -> AsyncClient:
+    """Явно выдать тестовому запросу admin для admin-only API."""
+    import uuid
+
+    from app.services.request_user import RequestUser, require_admin
+
+    client._transport.app.dependency_overrides[require_admin] = lambda: RequestUser(
+        id=uuid.uuid4(),
+        slug="pytest-admin",
+        display_name="Pytest Admin",
+        login="pytest-admin",
+        role="admin",
+    )
+    return client
+
+
+@pytest.fixture
 async def isolated_session_factory(tmp_path: Path):
     """Явная фабрика сессий на новой временной SQLite для одного теста."""
     from app.db import session as db_session
@@ -193,10 +210,10 @@ async def _isolated_heavy_job_queue(monkeypatch: pytest.MonkeyPatch):
     import importlib
 
     from app.config import settings
-    from app.services.agent import tool_call_handler
+    from app.integrations import tool_executor
     from app.services.job_queue import HeavyJobQueue
 
-    monkeypatch.setattr(tool_call_handler, "_SD_TOOL_SEMAPHORE", asyncio.Semaphore(1))
+    monkeypatch.setattr(tool_executor, "_SD_TOOL_SEMAPHORE", asyncio.Semaphore(1))
     queue = HeavyJobQueue(settings.job_queue_workers)
     for module_name in (
         "app.services.job_queue",
@@ -215,14 +232,3 @@ async def _isolated_heavy_job_queue(monkeypatch: pytest.MonkeyPatch):
     finally:
         if queue._started:
             await queue.stop(drain_timeout=0)
-        from app.api import ws_events
-
-        flush_task = ws_events._logs_flush_task
-        if flush_task is not None and not flush_task.done():
-            if flush_task.get_loop() is asyncio.get_running_loop():
-                flush_task.cancel()
-                await asyncio.gather(flush_task, return_exceptions=True)
-            elif flush_task.get_loop().is_running():
-                flush_task.get_loop().call_soon_threadsafe(flush_task.cancel)
-        ws_events._logs_flush_task = None
-        ws_events._logs_batch = []

@@ -9,10 +9,10 @@
   const LAST_EDIT_KEY = 'webchat_preset_last_edit_id';
   const LAST_CHAT_PRESET_KEY = 'webchat_last_chat_preset_id';
   const SHORT_LABELS = {
-    default: 'Default',
-    image_gen: 'txt2img',
-    img2img: 'img2img',
-    document_analysis: 'Docs',
+    default: 'Чат',
+    image_gen: 'Создать',
+    img2img: 'Изменить',
+    document_analysis: 'Документы',
   };
 
   function readDrafts(app) {
@@ -132,7 +132,7 @@
       ? stored
       : fallback;
     app.$.presetSelect.innerHTML = app.presets
-      .map((p) => `<option value="${p.id}"${p.id === activeId ? ' selected' : ''}>${escapeHtml(p.name)}</option>`)
+      .map((p) => `<option value="${p.id}"${p.id === activeId ? ' selected' : ''}>${escapeHtml(chatShortLabel(app, p))}</option>`)
       .join('');
     app.$.presetSelect.disabled = false;
     if (app.$.presetSystemPrompt) app.$.presetSystemPrompt.disabled = false;
@@ -202,7 +202,20 @@
       app.$.convPresetSelect.value = String(activeId);
     }
     if (activeId != null) rememberLastChatPreset(app, activeId);
+    syncModeSegments(app);
     updateChatToolbar(app);
+  }
+
+  function syncModeSegments(app) {
+    const container = document.getElementById('chat-mode-segments');
+    if (!container) return;
+    const active = app.presets.find((preset) => String(preset.id) === String(app.$.chatPresetSelect?.value));
+    for (const button of container.querySelectorAll('[data-mode-slug]')) {
+      const preset = app.presets.find((item) => item.slug === button.dataset.modeSlug);
+      button.hidden = !preset;
+      button.disabled = !app.currentConvId || !preset;
+      button.setAttribute('aria-pressed', String(preset?.id === active?.id));
+    }
   }
 
   function updateChatToolbar(app) {
@@ -218,7 +231,8 @@
     if (app.$.convPresetSelect) app.$.convPresetSelect.value = presetId;
     WebChatImg2imgPreset?.syncVisibility?.(app);
     await applyConversationPreset(app, presetId);
-    WebChatImg2imgPreset?.syncVisibility?.(app);
+    syncModeSegments(app);
+    updateChatToolbar(app);
   }
 
   async function applyConversationPreset(app, presetId) {
@@ -391,6 +405,14 @@
   function bindPresetEvents(app) {
     app.$.presetSelect?.addEventListener('change', () => onSelectChange(app));
     app.$.chatPresetSelect?.addEventListener('change', () => onChatPresetChange(app));
+    document.getElementById('chat-mode-segments')?.addEventListener('click', (event) => {
+      const button = event.target.closest('[data-mode-slug]');
+      if (!button || button.disabled) return;
+      const preset = app.presets.find((item) => item.slug === button.dataset.modeSlug);
+      if (!preset || !app.$.chatPresetSelect) return;
+      app.$.chatPresetSelect.value = preset.id;
+      void onChatPresetChange(app);
+    });
     app.$.presetPromptSaveBtn?.addEventListener('click', () => savePrompt(app));
     app.$.presetSetDefaultBtn?.addEventListener('click', () => setDefault(app));
     app.$.presetSystemPrompt?.addEventListener('input', () => onPromptInput(app));

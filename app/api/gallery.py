@@ -11,10 +11,15 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.static_assets import register_asset_rev
 from app.api.ws_events import broadcast_gallery_update
 from app.db.repositories import MediaFavoriteRepository
 from app.db.session import get_db
-from app.services.gallery_owner import require_gallery_owner_user, resolve_gallery_owner_id
+from app.services.gallery_owner import (
+    assert_gallery_media_access,
+    require_gallery_owner_user,
+    resolve_gallery_owner_id,
+)
 from app.services.gallery_service import (
     GALLERY_MAX_LIMIT,
     cleanup_gallery_orphans,
@@ -23,10 +28,10 @@ from app.services.gallery_service import (
     list_gallery_images,
     purge_all_gallery,
 )
-from app.services.request_user import RequestUser, get_request_user
+from app.services.request_user import RequestUser, get_request_user, require_admin
 
 _ROOT = Path(__file__).resolve().parents[2]
-templates = Jinja2Templates(directory=str(_ROOT / "templates"))
+templates = register_asset_rev(Jinja2Templates(directory=str(_ROOT / "templates")))
 
 router = APIRouter(tags=["gallery"])
 
@@ -115,6 +120,7 @@ async def api_cleanup_orphan_generated(
     purge_messages: bool = False,
     dedup_db: bool = True,
     db: AsyncSession = Depends(get_db),
+    _admin: RequestUser = Depends(require_admin),
 ) -> dict:
     """
     Orphan на диске (``data/generated/``) и в MediaAsset (без ссылок + dedup).
@@ -142,6 +148,7 @@ async def api_cleanup_orphan_generated(
 async def api_purge_gallery_all(
     purge_messages: bool = True,
     db: AsyncSession = Depends(get_db),
+    _admin: RequestUser = Depends(require_admin),
 ) -> dict:
     """Удалить все изображения галереи (с подтверждением на клиенте)."""
     stats = await purge_all_gallery(db, purge_messages=purge_messages)
@@ -156,11 +163,22 @@ async def api_purge_gallery_all(
 async def api_delete_gallery_asset(
     asset_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
+    user: RequestUser = Depends(get_request_user),
 ) -> None:
     """Удалить изображение из БД."""
     try:
         from app.services.gallery_service import purge_asset_from_messages
+        from app.services.media_registry import MediaRegistry
 
+        asset = await MediaRegistry(db).get_by_id(asset_id)
+        if asset is None:
+            raise FileNotFoundError(str(asset_id))
+        try:
+            await assert_gallery_media_access(db, asset, user)
+        except PermissionError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Не найдено") from exc
+        if asset.owner_user_id is None and user is not None and user.role != "admin":
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Не найдено")
         await delete_gallery_asset(db, asset_id)
         await purge_asset_from_messages(db, asset_id)
         await db.commit()
@@ -173,6 +191,7 @@ async def api_delete_gallery_asset(
 async def api_delete_gallery_disk(
     filename: str,
     db: AsyncSession = Depends(get_db),
+    user: RequestUser = Depends(require_admin),
 ) -> None:
     """Удалить локальный файл из data/generated/."""
     try:

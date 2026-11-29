@@ -14,8 +14,8 @@
 }
 
 .btn-primary {
-  background: linear-gradient(135deg, var(--primary), var(--gradient-primary-end));
-  color: #fff;
+  background: linear-gradient(135deg, var(--color-primary), var(--gradient-primary-end));
+  color: var(--color-on-primary, #fff);
   box-shadow: 0 2px 10px rgba(26, 115, 232, 0.3);
 }
 
@@ -24,20 +24,20 @@
 }
 
 .btn-secondary {
-  background: var(--bg);
-  color: var(--text);
-  border: 1px solid var(--border);
+  background: var(--color-bg);
+  color: var(--color-text);
+  border: 1px solid var(--color-border);
 }
 
 .btn-danger {
-  background: color-mix(in srgb, var(--danger) 12%, var(--surface));
-  color: var(--danger);
-  border: 1px solid color-mix(in srgb, var(--danger) 35%, var(--border));
+  background: color-mix(in srgb, var(--color-danger) 12%, var(--color-surface));
+  color: var(--color-danger);
+  border: 1px solid color-mix(in srgb, var(--color-danger) 35%, var(--color-border));
 }
 
 .btn-danger:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--danger) 20%, var(--surface));
-  border-color: var(--danger);
+  background: color-mix(in srgb, var(--color-danger) 20%, var(--color-surface));
+  border-color: var(--color-danger);
 }
 
 .btn-icon {
@@ -50,14 +50,14 @@
   border: none;
   border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--text);
+  color: var(--color-text);
   cursor: pointer;
   transition: background 0.2s var(--ease), color 0.2s var(--ease), transform 0.15s var(--ease);
 }
 
 .btn-icon:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--primary) 10%, var(--surface));
-  color: var(--primary);
+  background: color-mix(in srgb, var(--color-primary) 10%, var(--color-surface));
+  color: var(--color-primary);
 }
 
 .btn-icon:focus-visible,
@@ -72,9 +72,9 @@
 
 .ui-card {
   border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background: var(--surface);
-  box-shadow: 0 1px 2px color-mix(in srgb, var(--text) 4%, transparent);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--color-text) 4%, transparent);
 }
 
 .type-title {
@@ -82,18 +82,18 @@
   font-weight: var(--type-title-weight);
   letter-spacing: -0.02em;
   line-height: 1.25;
-  color: var(--text);
+  color: var(--color-text);
 }
 
 .type-meta {
   font-size: var(--type-meta-size);
-  color: var(--text-secondary);
+  color: var(--color-text-muted);
   line-height: 1.35;
 }
 
 .type-hint {
   font-size: var(--type-hint-size);
-  color: var(--text-secondary);
+  color: var(--color-text-muted);
   line-height: 1.4;
 }
 .btn-sm {
@@ -151,7 +151,7 @@ a.btn {
   font-size: var(--type-title-size);
   font-weight: var(--type-title-weight);
   letter-spacing: -0.02em;
-  color: var(--text);
+  color: var(--color-text);
 }
 
 .empty-state-text {
@@ -366,6 +366,34 @@ a.btn {
   right: calc(max(16px, env(safe-area-inset-right)) + 208px);
 }
 
+.lightbox-parameters {
+  right: calc(max(16px, env(safe-area-inset-right)) + 260px);
+}
+
+.lightbox-parameters-panel {
+  position: absolute;
+  z-index: 3;
+  top: max(68px, calc(env(safe-area-inset-top) + 56px));
+  right: max(16px, env(safe-area-inset-right));
+  width: min(360px, calc(100vw - 32px));
+  max-height: min(70vh, 620px);
+  overflow: auto;
+  padding: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 12px;
+  background: rgba(22, 24, 28, 0.96);
+  color: #fff;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.38);
+  font-size: 13px;
+}
+
+.lightbox-parameters-panel.hidden { display: none; }
+.lightbox-parameters-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.lightbox-parameters-heading button { padding: 6px 9px; border: 1px solid rgba(255,255,255,.22); border-radius: 7px; background: rgba(255,255,255,.1); color: inherit; }
+.lightbox-parameters-content { display: grid; gap: 10px; margin-top: 12px; overflow-wrap: anywhere; }
+.lightbox-parameters-content p { margin: 0; white-space: pre-wrap; }
+.lightbox-parameters-content strong { display: block; margin-bottom: 3px; color: rgba(255,255,255,.68); font-size: 11px; }
+
 .lightbox-delete {
   right: calc(max(16px, env(safe-area-inset-right)) + 260px);
 }
@@ -418,4 +446,50 @@ a.btn {
 
 .lightbox-close:hover {
   background: rgba(255, 255, 255, 0.22);
+}
+/* Accessible in-app confirmation dialog */
+.app-confirm-dialog {
+  width: min(92vw, 480px);
+  max-width: 480px;
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  color: var(--text-primary, var(--color-text));
+  box-shadow: var(--shadow-lg);
+}
+
+.app-confirm-dialog::backdrop {
+  background: rgb(0 0 0 / 55%);
+}
+
+.app-confirm-card {
+  padding: var(--space-5);
+}
+
+.app-confirm-card h2 {
+  margin: 0 0 var(--space-3);
+  font-size: var(--type-title-size);
+}
+
+.app-confirm-card p {
+  margin: 0;
+  white-space: pre-line;
+  color: var(--color-text-muted, var(--color-text));
+}
+
+.app-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: var(--space-5);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-confirm-dialog,
+  .app-confirm-dialog * {
+    scroll-behavior: auto;
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
 }

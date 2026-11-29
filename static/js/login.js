@@ -10,7 +10,16 @@
   const metaTheme = document.getElementById('meta-theme-color');
 
   const params = new URLSearchParams(window.location.search);
-  const nextPath = params.get('next') || '/';
+  function localNextPath(value) {
+    try {
+      const target = new URL(value || '/', window.location.origin);
+      if (target.origin !== window.location.origin) return '/';
+      return `${target.pathname}${target.search}${target.hash}`;
+    } catch {
+      return '/';
+    }
+  }
+  const nextPath = localNextPath(params.get('next'));
 
   const THEME_COLORS = { light: '#f0f2f5', dark: '#0f1419' };
 

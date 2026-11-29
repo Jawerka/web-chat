@@ -84,9 +84,14 @@ class Settings(BaseSettings):
     # Максимум width×height для загружаемых изображений (защита от decompression bomb)
     max_upload_image_pixels: int = 16_777_216
     max_pdf_pages: int = 500
+    max_pdf_bytes: int = 100 * 1024 * 1024
+    max_docx_uncompressed_bytes: int = 100 * 1024 * 1024
+    max_docx_entries: int = 2000
+    max_docx_compression_ratio: int = 200
     extract_timeout_sec: int = 120
     # Параллельные потоки для SD / extract (P1.2)
     job_queue_workers: int = 2
+    job_queue_max_pending: int = 12
     shutdown_drain_sec: float = 30.0
     # SD HTTP: retry и circuit breaker (BE-2)
     sd_http_retries: int = 2
@@ -174,6 +179,7 @@ class Settings(BaseSettings):
     trusted_proxy_ips: str = ""
     # Доп. IP/хосты внутренних сервисов. Основные хосты добавляются автоматически.
     trusted_internal_ips: str = ""
+    trusted_internal_dns_ttl_sec: int = 30
     # 127.0.0.1 / ::1 — LLM на том же хосте, dev
     trusted_internal_allow_loopback: bool = True
     rate_limit_enabled: bool = True

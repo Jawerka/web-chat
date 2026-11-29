@@ -7,18 +7,35 @@
 
   function loadTheme() {
     if (window.WebChatThemeBoot) {
-      window.WebChatThemeBoot.applyTheme(window.WebChatThemeBoot.resolveDark());
+      window.WebChatThemeBoot.applyTheme(window.WebChatThemeBoot.resolveMode());
       return;
     }
-    const dark = localStorage.getItem('webchat_theme') === 'dark'
-      || (!localStorage.getItem('webchat_theme') && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    const mode = localStorage.getItem('webchat_theme') || 'system';
+    const dark = mode === 'dark' || (mode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
     document.body.classList.toggle('dark-theme', dark);
   }
 
   function updateThemeToggleLabel(app) {
+    if (app.$.themeSelect) {
+      app.$.themeSelect.value = window.WebChatThemeBoot?.resolveMode()
+        || localStorage.getItem('webchat_theme') || 'system';
+    }
     if (!app.$.themeToggleLabel) return;
     const dark = document.body.classList.contains('dark-theme');
     app.$.themeToggleLabel.textContent = dark ? 'Тёмная тема' : 'Светлая тема';
+  }
+
+  function setTheme(app, mode) {
+    if (!['light', 'dark', 'system'].includes(mode)) return;
+    localStorage.setItem('webchat_theme', mode);
+    if (window.WebChatThemeBoot) {
+      window.WebChatThemeBoot.applyTheme(mode);
+    } else {
+      const dark = mode === 'dark'
+        || (mode === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      document.body.classList.toggle('dark-theme', dark);
+    }
+    updateThemeToggleLabel(app);
   }
 
   function loadFontSize(app) {
@@ -64,5 +81,6 @@
     applyFontSize,
     changeFontSize,
     toggleTheme,
+    setTheme,
   };
 })();

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import base64
+import io
+import json as json_lib
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -105,6 +107,147 @@ def test_generate_image_saves_and_returns_url(
     assert len(files) == 1
 
 
+def test_generate_image_uses_each_frame_seed_and_infotext(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    gen_dir = tmp_path / "generated"
+    thumb_dir = gen_dir / "thumbs"
+    gen_dir.mkdir()
+    thumb_dir.mkdir()
+    monkeypatch.setattr(media_utils, "GENERATED_ROOT", gen_dir)
+    monkeypatch.setattr(media_utils, "GENERATED_THUMB_ROOT", thumb_dir)
+    payloads: list[dict] = []
+    callbacks: list[dict[str, str | int]] = []
+    frames = iter((
+        (101, "Steps: 20, Seed: 101, Model: first"),
+        (202, "Steps: 30, Seed: 202, Model: second"),
+    ))
+
+    def fake_post(url: str, json: dict | None = None, **_kw: object) -> MagicMock:
+        response = MagicMock()
+        response.raise_for_status = MagicMock()
+        if "/txt2img" in url:
+            assert json is not None
+            payloads.append(dict(json))
+            frame_seed, infotext = next(frames)
+            response.json.return_value = {
+                "images": [MINIMAL_PNG_B64],
+                "info": json_lib.dumps({
+                    "all_seeds": [frame_seed],
+                    "infotexts": [infotext],
+                }),
+            }
+        else:
+            response.json.return_value = {"info": ""}
+        return response
+
+    session = MagicMock()
+    session.post.side_effect = fake_post
+    with (
+        patch("app.integrations.sd_tools.detect_sd_backend", return_value=_classic_profile()),
+        patch("app.integrations.sd_tools.get_sd_session", return_value=session),
+        patch("app.integrations.sd_tools.sync_neo_modules_for_checkpoint", return_value=False),
+    ):
+        result = generate_image(
+            "a cat",
+            count=2,
+            seed=10,
+            on_image_saved=callbacks.append,
+        )
+
+    assert [payload["n_iter"] for payload in payloads] == [1, 1]
+    assert [payload["seed"] for payload in payloads] == [10, 11]
+    assert [item["seed"] for item in callbacks] == [101, 202]
+    assert "Steps: 20, Seed: 101" in result
+    assert "Steps: 30, Seed: 202" in result
+    files = sorted(gen_dir.glob("*.png"))
+    assert len(files) == 2
+    from PIL import Image
+
+    stored_parameters = []
+    for path in files:
+        with Image.open(io.BytesIO(path.read_bytes())) as image:
+            stored_parameters.append(image.info["parameters"])
+    assert any("Model: first" in text for text in stored_parameters)
+    assert any("Model: second" in text for text in stored_parameters)
+
+
+def test_generate_image_cancel_keeps_first_saved_frame(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    gen_dir = tmp_path / "generated"
+    thumb_dir = gen_dir / "thumbs"
+    gen_dir.mkdir()
+    thumb_dir.mkdir()
+    monkeypatch.setattr(media_utils, "GENERATED_ROOT", gen_dir)
+    monkeypatch.setattr(media_utils, "GENERATED_THUMB_ROOT", thumb_dir)
+    requests_sent: list[str] = []
+    cancelled = False
+
+    def fake_post(url: str, json: dict | None = None, **_kw: object) -> MagicMock:
+        response = MagicMock()
+        response.raise_for_status = MagicMock()
+        if "/txt2img" in url:
+            requests_sent.append(url)
+            response.json.return_value = {"images": [MINIMAL_PNG_B64]}
+        else:
+            response.json.return_value = {"info": ""}
+        return response
+
+    def saved(_item: dict[str, str | int | float]) -> None:
+        nonlocal cancelled
+        cancelled = True
+
+    session = MagicMock()
+    session.post.side_effect = fake_post
+    with (
+        patch("app.integrations.sd_tools.detect_sd_backend", return_value=_classic_profile()),
+        patch("app.integrations.sd_tools.get_sd_session", return_value=session),
+        patch("app.integrations.sd_tools.sync_neo_modules_for_checkpoint", return_value=False),
+    ):
+        result = generate_image(
+            "a cat",
+            count=3,
+            on_image_saved=saved,
+            cancel_check=lambda: cancelled,
+        )
+
+    assert len(requests_sent) == 1
+    assert len(list(gen_dir.glob("*.png"))) == 1
+    assert "Готово 1 из 3" in result
+
+
+def test_img2img_denoise_variants_share_one_seed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.integrations import sd_tools
+
+    captured_seeds: list[int] = []
+
+    def post_once(**kwargs: object) -> tuple[list[dict[str, str | int | float]], str]:
+        captured_seeds.append(int(kwargs["seed"]))
+        return ([{
+            "filename": f"frame-{len(captured_seeds)}.png",
+            "url": f"/media/generated/frame-{len(captured_seeds)}.png",
+            "seed": int(kwargs["seed"]),
+        }], "")
+
+    monkeypatch.setattr(sd_tools, "_detect_sd_profile", lambda _url: _classic_profile())
+    monkeypatch.setattr(sd_tools, "sync_neo_modules_for_checkpoint", lambda *_args: False)
+    monkeypatch.setattr(sd_tools, "_post_img2img_once", post_once)
+    result = sd_tools.img2img(
+        "edit",
+        init_image_bytes=base64.b64decode(MINIMAL_PNG_B64),
+        seed=8765,
+        denoising_strengths=[0.3, 0.6],
+    )
+
+    assert captured_seeds == [8765, 8765]
+    assert "2 изображений" in result
+
+
 def test_generate_image_neo_anima_omit_uses_recipe(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -123,7 +266,7 @@ def test_generate_image_neo_anima_omit_uses_recipe(
     assert payload["cfg_scale"] == 4
     assert payload["distilled_cfg_scale"] == 3
     assert payload["negative_prompt"] == NEO_NEGATIVE
-    assert payload["override_settings"]["CLIP_stop_at_last_layers"] == 2
+    assert "CLIP_stop_at_last_layers" not in payload.get("override_settings", {})
 
 
 def test_generate_image_classic_omits_distilled_cfg(
@@ -228,7 +371,7 @@ def test_img2img_neo_anima_omit_uses_recipe(
     assert payload["cfg_scale"] == 4
     assert payload["distilled_cfg_scale"] == 3
     assert payload["negative_prompt"] == NEO_NEGATIVE
-    assert payload["override_settings"]["CLIP_stop_at_last_layers"] == 2
+    assert "CLIP_stop_at_last_layers" not in payload.get("override_settings", {})
     assert payload["init_images"]
     assert payload["init_images"][0]
     assert "img2img завершён" in result

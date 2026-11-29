@@ -8,6 +8,7 @@ import httpx
 import pytest
 from httpx import AsyncClient, Request, Response
 
+from app.config import settings
 from app.integrations.sd_backend import SdBackendProfile
 from app.integrations.sd_warmup import (
     READY_CACHE_TTL_SEC,
@@ -62,15 +63,16 @@ async def test_sd_ready_endpoint_cached(
         "app.api.config_api.fetch_sd_selected_checkpoint",
         _selected,
     )
-    mark_sd_ready("http://sd.test", "cached.ckpt")
+    base_url = settings.sd_webui_url
+    mark_sd_ready(base_url, "cached.ckpt")
     response = await client.get(
         "/api/config/sd-ready",
-        params={"sd_webui_url": "http://sd.test"},
+        params={"sd_webui_url": base_url},
     )
     assert response.status_code == 200
     data = response.json()
     assert data["ready"] is True
-    invalidate_sd_ready_cache("http://sd.test")
+    invalidate_sd_ready_cache(base_url)
 
 
 @pytest.mark.asyncio

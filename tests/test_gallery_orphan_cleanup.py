@@ -104,7 +104,7 @@ async def test_orphan_cleanup_deletes_sd_name_with_spaces(
 
 
 @pytest.mark.asyncio
-async def test_orphan_cleanup_api(client: AsyncClient, isolated_generated: Path) -> None:
+async def test_orphan_cleanup_api(admin_client: AsyncClient, isolated_generated: Path) -> None:
     old = isolated_generated / "api_orphan.png"
     old.write_bytes(b"x")
     old_time = time.time() - 48 * 3600
@@ -112,12 +112,12 @@ async def test_orphan_cleanup_api(client: AsyncClient, isolated_generated: Path)
 
     os.utime(old, (old_time, old_time))
 
-    preview = await client.post("/api/gallery/cleanup-orphans", params={"dry_run": True})
+    preview = await admin_client.post("/api/gallery/cleanup-orphans", params={"dry_run": True})
     assert preview.status_code == 200
     body = preview.json()
     assert "api_orphan.png" in body["disk"]["candidates"]
 
-    done = await client.post(
+    done = await admin_client.post(
         "/api/gallery/cleanup-orphans",
         params={"dry_run": False, "min_age_hours": 1},
     )

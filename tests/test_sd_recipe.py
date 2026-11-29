@@ -53,7 +53,7 @@ def test_neo_anima_full_recipe() -> None:
     assert recipe.scheduler == "Beta"
     assert recipe.cfg_scale == 4.0
     assert recipe.shift == 3.0
-    assert recipe.clip_skip == 2
+    assert recipe.clip_skip is None
     assert recipe.negative_prompt == NEO_NEGATIVE
     suffix = live_sd_system_suffix(_neo_anima(), recipe)
     assert suffix == "Live SD: neo anima · ER SDE / Beta / CFG 4 / Shift 3 / 32"
@@ -97,7 +97,7 @@ def test_explicit_overrides_win() -> None:
     assert recipe.negative_prompt == "custom neg"
     # omit fields stay from recipe
     assert recipe.scheduler == "Beta"
-    assert recipe.clip_skip == 2
+    assert recipe.clip_skip is None
 
 
 def test_empty_negative_uses_recipe() -> None:

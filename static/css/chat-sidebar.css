@@ -19,8 +19,8 @@
   position: relative;
   width: var(--sidebar-width);
   flex-shrink: 0;
-  background: var(--surface);
-  border-right: 1px solid var(--border);
+  background: var(--color-surface);
+  border-right: 1px solid var(--color-border);
   display: flex;
   flex-direction: column;
   z-index: var(--z-sidebar);
@@ -41,7 +41,7 @@
   justify-content: space-between;
   padding: var(--space-3) var(--space-4);
   min-height: var(--header-h);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--color-border);
 }
 
 .brand {
@@ -58,7 +58,7 @@
   width: 36px;
   height: 36px;
   border-radius: var(--radius-sm);
-  background: linear-gradient(135deg, var(--accent-cyan), var(--accent-violet));
+  background: linear-gradient(135deg, var(--color-accent-cyan), var(--color-accent-violet));
   color: #fff;
   flex-shrink: 0;
 }
@@ -67,7 +67,7 @@
   font-size: 17px;
   font-weight: 700;
   letter-spacing: -0.02em;
-  background: linear-gradient(135deg, var(--accent-cyan), var(--accent-violet));
+  background: linear-gradient(135deg, var(--color-accent-cyan), var(--color-accent-violet));
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
   background-clip: text;
@@ -86,7 +86,7 @@
   padding: calc(var(--space-3) - 1px) var(--space-4);
   border: none;
   border-radius: var(--radius);
-  background: linear-gradient(135deg, var(--primary), var(--gradient-primary-end));
+  background: linear-gradient(135deg, var(--color-primary), var(--gradient-primary-end));
   color: #fff;
   font-size: 14px;
   font-weight: 600;
@@ -136,10 +136,10 @@
   flex: 1;
   min-width: 0;
   height: 40px;
-  border: 1.5px dashed color-mix(in srgb, var(--primary) 45%, var(--border));
+  border: 1.5px dashed color-mix(in srgb, var(--color-primary) 45%, var(--color-border));
   border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--primary) 8%, var(--surface));
-  color: var(--primary);
+  background: color-mix(in srgb, var(--color-primary) 8%, var(--color-surface));
+  color: var(--color-primary);
   cursor: pointer;
   transition:
     background 0.2s var(--ease),
@@ -148,8 +148,8 @@
 }
 
 .conv-new-chat-btn:hover {
-  background: color-mix(in srgb, var(--primary) 14%, var(--surface));
-  border-color: var(--primary);
+  background: color-mix(in srgb, var(--color-primary) 14%, var(--color-surface));
+  border-color: var(--color-primary);
   transform: scale(1.02);
 }
 
@@ -181,15 +181,15 @@
   bottom: max(calc(var(--space-3) + var(--space-1) / 2), env(safe-area-inset-bottom, 0px));
   z-index: 25;
   display: inline-flex;
-  gap: var(--space-1);
+  gap: 2px;
   align-items: center;
   margin: 0;
-  padding: calc(var(--space-1) + var(--space-1) / 2) calc(var(--space-2) + var(--space-1) / 2);
+  padding: var(--space-1);
   border-radius: var(--radius-md);
-  background: var(--surface);
+  background: var(--color-surface);
   backdrop-filter: blur(8px);
-  box-shadow: var(--shadow-float);
-  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  box-shadow: var(--shadow-md);
+  border: 1px solid color-mix(in srgb, var(--color-border) 70%, transparent);
   opacity: 1;
   transform: translateX(-50%);
   transition:
@@ -202,12 +202,12 @@
 
 .floating-settings:hover,
 .floating-settings:focus-within {
-  transform: translateX(-50%) scale(1.02);
+  transform: translateX(-50%);
 }
 
 .floating-settings .icon-btn.small.floating {
-  width: 32px;
-  height: 32px;
+  width: 40px;
+  height: 40px;
   padding: 0;
   border: none;
   border-radius: var(--radius-sm);
@@ -217,22 +217,57 @@
 }
 
 .floating-settings .icon-btn.small.floating svg {
-  stroke: var(--text-secondary);
+  stroke: var(--color-text-muted);
   transition: stroke 0.25s var(--ease);
 }
 
 .floating-settings .icon-btn.small.floating:hover {
-  background: var(--bg);
+  background: var(--color-surface-hover);
   opacity: 1;
-  transform: scale(1.12);
 }
 
 .floating-settings .icon-btn.small.floating:hover svg {
-  stroke: var(--primary);
+  stroke: var(--color-primary);
 }
 
 .floating-settings .icon-btn.small.floating:active {
-  transform: scale(0.95);
+  transform: none;
+}
+
+.sidebar-more-wrap { position: relative; }
+
+.sidebar-more-menu {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + var(--space-2));
+  z-index: var(--z-overlay);
+  display: grid;
+  gap: 2px;
+  width: max-content;
+  min-width: 210px;
+  padding: var(--space-1);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-md);
+}
+
+.sidebar-more-menu.hidden { display: none; }
+
+.sidebar-more-menu a {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-sm);
+  color: var(--color-text);
+  text-decoration: none;
+}
+
+.sidebar-more-menu a:hover,
+.sidebar-more-menu a:focus-visible {
+  outline: none;
+  background: var(--color-surface-hover);
 }
 
 /* Выезжающие панели настроек и журнала */
@@ -242,7 +277,7 @@
   z-index: var(--z-overlay);
   display: flex;
   flex-direction: column;
-  background: var(--bg);
+  background: var(--color-bg);
   backdrop-filter: blur(8px);
   animation: panelSlideIn 0.22s var(--ease);
 }
@@ -268,9 +303,9 @@
   justify-content: space-between;
   gap: var(--space-3);
   padding: var(--space-4) var(--space-5);
-  background: var(--surface);
-  border-bottom: 1px solid var(--border);
-  box-shadow: var(--shadow);
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-border);
+  box-shadow: var(--shadow-sm);
   flex-shrink: 0;
 }
 
@@ -278,7 +313,7 @@
   font-size: 18px;
   font-weight: 600;
   margin: 0;
-  color: var(--text);
+  color: var(--color-text);
 }
 
 .panel-close-btn {
@@ -290,8 +325,8 @@
 }
 
 .panel-close-btn:hover {
-  background: var(--danger);
-  color: #fff;
+  background: var(--color-danger);
+  color: var(--color-on-danger, #fff);
   transform: rotate(90deg);
 }
 
@@ -299,7 +334,7 @@
 .settings-panel {
   /* Не переопределять position:absolute из .overlay-panel — иначе ломается скролл */
   min-height: 0;
-  background: color-mix(in srgb, var(--bg) 92%, var(--surface));
+  background: color-mix(in srgb, var(--color-bg) 92%, var(--color-surface));
 }
 
 .settings-panel-header {
@@ -321,7 +356,7 @@
   font-size: 13px;
   font-weight: 400;
   line-height: 1.35;
-  color: var(--text-secondary);
+  color: var(--color-text-muted);
 }
 
 .settings-content {
@@ -341,9 +376,9 @@
 .settings-section {
   padding: calc(var(--space-3) + var(--space-1) / 2) calc(var(--space-3) + var(--space-1) / 2) var(--space-4);
   border-radius: 14px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  box-shadow: 0 1px 2px color-mix(in srgb, var(--text) 4%, transparent);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--color-text) 4%, transparent);
 }
 
 .settings-section--compact {
@@ -356,7 +391,7 @@
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--text-secondary);
+  color: var(--color-text-muted);
 }
 
 .settings-field-label {
@@ -364,7 +399,7 @@
   margin: 0 0 calc(var(--space-1) + var(--space-1) / 2);
   font-size: 13px;
   font-weight: 600;
-  color: var(--text);
+  color: var(--color-text);
 }
 
 .settings-field-label + .settings-field-label,
@@ -390,8 +425,8 @@
   margin-top: 2px;
   padding: var(--space-2);
   border-radius: 10px;
-  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
-  background: color-mix(in srgb, var(--bg) 55%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--color-border) 80%, transparent);
+  background: color-mix(in srgb, var(--color-bg) 55%, var(--color-surface));
 }
 
 .settings-inline-row--title {
@@ -450,12 +485,12 @@
 .settings-chat-title-input:disabled {
   opacity: 0.55;
   cursor: not-allowed;
-  background: color-mix(in srgb, var(--bg) 40%, var(--surface));
+  background: color-mix(in srgb, var(--color-bg) 40%, var(--color-surface));
 }
 
 .settings-chat-title-input:not(:disabled):focus {
-  border-color: var(--primary);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 18%, transparent);
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-primary) 18%, transparent);
 }
 
 .settings-toggle-row {
@@ -466,8 +501,8 @@
   margin-top: calc(var(--space-3) + var(--space-1) / 2);
   padding: calc(var(--space-2) + var(--space-1) / 2) var(--space-3);
   border-radius: 10px;
-  background: color-mix(in srgb, var(--bg) 55%, var(--surface));
-  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  background: color-mix(in srgb, var(--color-bg) 55%, var(--color-surface));
+  border: 1px solid color-mix(in srgb, var(--color-border) 80%, transparent);
   cursor: pointer;
   user-select: none;
 }
@@ -482,14 +517,14 @@
 .settings-toggle-title {
   font-size: 13px;
   font-weight: 600;
-  color: var(--text);
+  color: var(--color-text);
   line-height: 1.3;
 }
 
 .settings-toggle-desc {
   font-size: 12px;
   line-height: 1.35;
-  color: var(--text-secondary);
+  color: var(--color-text-muted);
 }
 
 .settings-toggle-input {
@@ -510,7 +545,7 @@
   width: 44px;
   height: 26px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--text-secondary) 35%, var(--border));
+  background: color-mix(in srgb, var(--color-text-muted) 35%, var(--color-border));
   transition: background 0.22s var(--ease);
 }
 
@@ -528,7 +563,7 @@
 }
 
 .settings-toggle-input:checked + .settings-toggle-track {
-  background: var(--primary);
+  background: var(--color-primary);
 }
 
 .settings-toggle-input:checked + .settings-toggle-track::after {
@@ -536,7 +571,7 @@
 }
 
 .settings-toggle-input:focus-visible + .settings-toggle-track {
-  outline: 2px solid var(--primary);
+  outline: 2px solid var(--color-primary);
   outline-offset: 2px;
 }
 
@@ -551,10 +586,10 @@
   width: 100%;
   margin: 0;
   padding: calc(var(--space-2) + var(--space-1) / 2) var(--space-3);
-  border: 1px solid var(--border);
+  border: 1px solid var(--color-border);
   border-radius: 10px;
-  background: color-mix(in srgb, var(--bg) 55%, var(--surface));
-  color: var(--text);
+  background: color-mix(in srgb, var(--color-bg) 55%, var(--color-surface));
+  color: var(--color-text);
   font-family: inherit;
   text-align: left;
   cursor: pointer;
@@ -565,8 +600,8 @@
 }
 
 .settings-row-btn:hover {
-  border-color: color-mix(in srgb, var(--primary) 40%, var(--border));
-  background: color-mix(in srgb, var(--primary) 6%, var(--surface));
+  border-color: color-mix(in srgb, var(--color-primary) 40%, var(--color-border));
+  background: color-mix(in srgb, var(--color-primary) 6%, var(--color-surface));
 }
 
 .settings-row-btn:active {
@@ -581,8 +616,8 @@
   height: 36px;
   flex-shrink: 0;
   border-radius: 10px;
-  background: color-mix(in srgb, var(--primary) 12%, var(--surface));
-  color: var(--primary);
+  background: color-mix(in srgb, var(--color-primary) 12%, var(--color-surface));
+  color: var(--color-primary);
 }
 
 .settings-row-btn-text {
@@ -602,21 +637,21 @@
 .settings-row-btn-desc {
   font-size: 12px;
   line-height: 1.35;
-  color: var(--text-secondary);
+  color: var(--color-text-muted);
 }
 
 .settings-row-chevron {
   flex-shrink: 0;
   opacity: 0.45;
-  color: var(--text-secondary);
+  color: var(--color-text-muted);
 }
 
 .settings-account-card {
   margin-bottom: var(--space-3);
   padding: var(--space-3) calc(var(--space-3) + var(--space-1) / 2);
   border-radius: 10px;
-  background: color-mix(in srgb, var(--bg) 50%, var(--surface));
-  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--color-bg) 50%, var(--color-surface));
+  border: 1px solid var(--color-border);
 }
 
 .settings-account-login {
@@ -638,15 +673,15 @@
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  color: var(--primary);
-  background: color-mix(in srgb, var(--primary) 12%, var(--surface));
-  border: 1px solid color-mix(in srgb, var(--primary) 28%, var(--border));
+  color: var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary) 12%, var(--color-surface));
+  border: 1px solid color-mix(in srgb, var(--color-primary) 28%, var(--color-border));
 }
 
 .settings-account-role-badge.is-admin {
-  color: var(--accent-violet);
-  background: color-mix(in srgb, var(--accent-violet) 12%, var(--surface));
-  border-color: color-mix(in srgb, var(--accent-violet) 30%, var(--border));
+  color: var(--color-accent-violet);
+  background: color-mix(in srgb, var(--color-accent-violet) 12%, var(--color-surface));
+  border-color: color-mix(in srgb, var(--color-accent-violet) 30%, var(--color-border));
 }
 
 .settings-users-list {
@@ -655,9 +690,9 @@
   padding: 0;
   max-height: 200px;
   overflow-y: auto;
-  border: 1px solid var(--border);
+  border: 1px solid var(--color-border);
   border-radius: 10px;
-  background: var(--bg-elevated);
+  background: var(--color-bg-elevated);
 }
 
 .settings-users-list li {
@@ -666,7 +701,7 @@
   justify-content: space-between;
   gap: var(--space-2);
   padding: calc(var(--space-2) + var(--space-1) / 2) var(--space-3);
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--color-border) 70%, transparent);
   font-size: 0.875rem;
 }
 
@@ -680,7 +715,7 @@
 
 .settings-users-list .user-role {
   font-size: 0.75rem;
-  color: var(--text-secondary);
+  color: var(--color-text-muted);
   text-transform: uppercase;
   letter-spacing: 0.03em;
 }
@@ -714,8 +749,8 @@
   margin: calc(-1 * var(--space-1)) 0 calc(var(--space-3) + var(--space-1) / 2);
   padding: var(--space-2) calc(var(--space-2) + var(--space-1) / 2);
   border-radius: 10px;
-  background: color-mix(in srgb, var(--bg) 55%, var(--surface));
-  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  background: color-mix(in srgb, var(--color-bg) 55%, var(--color-surface));
+  border: 1px solid color-mix(in srgb, var(--color-border) 80%, transparent);
 }
 
 .settings-service-meta .conn-status {
@@ -726,14 +761,14 @@
 .settings-service-meta .conn-status-label {
   font-size: 13px;
   font-weight: 600;
-  color: var(--text);
+  color: var(--color-text);
 }
 
 .settings-service-meta-hint {
   margin-left: auto;
   font-size: 11px;
   font-weight: 500;
-  color: var(--text-secondary);
+  color: var(--color-text-muted);
   letter-spacing: 0.02em;
 }
 
@@ -741,8 +776,8 @@
   font-size: 11px;
   padding: 1px calc(var(--space-1) + 1px);
   border-radius: 4px;
-  background: color-mix(in srgb, var(--bg) 50%, var(--surface));
-  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--color-bg) 50%, var(--color-surface));
+  border: 1px solid var(--color-border);
 }
 
 .settings-fab-wrap {
@@ -771,12 +806,12 @@
   padding: 0;
   border: none;
   border-radius: 50%;
-  color: #fff;
+  color: var(--color-on-primary, #fff);
   cursor: pointer;
-  background: linear-gradient(135deg, var(--primary), var(--gradient-primary-end));
+  background: linear-gradient(135deg, var(--color-primary), var(--gradient-primary-end));
   box-shadow:
-    0 4px 14px color-mix(in srgb, var(--primary) 45%, transparent),
-    0 2px 6px color-mix(in srgb, var(--text) 12%, transparent);
+    0 4px 14px color-mix(in srgb, var(--color-primary) 45%, transparent),
+    0 2px 6px color-mix(in srgb, var(--color-text) 12%, transparent);
   transition:
     transform 0.2s var(--ease),
     box-shadow 0.2s var(--ease),
@@ -787,8 +822,8 @@
 .settings-save-fab:hover:not(:disabled) {
   transform: translateY(-2px);
   box-shadow:
-    0 6px 20px color-mix(in srgb, var(--primary) 50%, transparent),
-    0 3px 8px color-mix(in srgb, var(--text) 14%, transparent);
+    0 6px 20px color-mix(in srgb, var(--color-primary) 50%, transparent),
+    0 3px 8px color-mix(in srgb, var(--color-text) 14%, transparent);
 }
 
 .settings-save-fab:active:not(:disabled) {
@@ -806,8 +841,9 @@
 }
 
 .settings-save-fab.is-success {
-  background: linear-gradient(135deg, var(--success), #57bb63);
-  box-shadow: 0 4px 14px color-mix(in srgb, var(--success) 45%, transparent);
+  background: linear-gradient(135deg, var(--color-success), #57bb63);
+  color: var(--color-on-success, #fff);
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--color-success) 45%, transparent);
 }
 
 .settings-save-icon {
@@ -840,7 +876,7 @@
   display: block;
   font-size: 13px;
   font-weight: 600;
-  color: var(--text);
+  color: var(--color-text);
   margin-bottom: var(--space-2);
 }
 
@@ -859,10 +895,10 @@
 .font-size-btn {
   width: 36px;
   height: 38px;
-  border: 1.5px solid var(--border);
+  border: 1.5px solid var(--color-border);
   border-radius: 10px;
-  background: var(--surface);
-  color: var(--text);
+  background: var(--color-surface);
+  color: var(--color-text);
   font-size: 18px;
   font-weight: 600;
   cursor: pointer;
@@ -874,18 +910,18 @@
 }
 
 .font-size-btn:hover {
-  border-color: var(--primary);
+  border-color: var(--color-primary);
 }
 
 .font-size-control input {
   width: 56px;
   text-align: center;
   padding: calc(var(--space-2) + var(--space-1) / 2) var(--space-2);
-  border: 1.5px solid var(--border);
+  border: 1.5px solid var(--color-border);
   border-radius: 10px;
   font-size: 14px;
-  background: var(--surface);
-  color: var(--text);
+  background: var(--color-surface);
+  color: var(--color-text);
   -moz-appearance: textfield;
 }
 
@@ -897,7 +933,7 @@
 
 .font-size-unit {
   font-size: 13px;
-  color: var(--text-secondary);
+  color: var(--color-text-muted);
 }
 
 .preset-select-wrap {
@@ -916,9 +952,9 @@
   line-height: 1.35;
   padding: calc(var(--space-2) + var(--space-1) / 2) calc(var(--space-5) + var(--space-3)) calc(var(--space-2) + var(--space-1) / 2) var(--space-3);
   border-radius: 10px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--text);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text);
   cursor: pointer;
   transition:
     border-color 0.2s var(--ease),
@@ -927,13 +963,13 @@
 }
 
 .preset-select-wrap .preset-select:hover {
-  border-color: color-mix(in srgb, var(--primary) 35%, var(--border));
+  border-color: color-mix(in srgb, var(--color-primary) 35%, var(--color-border));
 }
 
 .preset-select-wrap .preset-select:focus {
   outline: none;
-  border-color: var(--primary);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 22%, transparent);
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-primary) 22%, transparent);
 }
 
 .preset-select-chevron {
@@ -943,7 +979,7 @@
   transform: translateY(-50%);
   display: flex;
   pointer-events: none;
-  color: var(--text-secondary);
+  color: var(--color-text-muted);
   opacity: 0.75;
 }
 
@@ -953,7 +989,7 @@
   margin-bottom: var(--space-2);
   font-size: 13px;
   font-weight: 600;
-  color: var(--text);
+  color: var(--color-text);
 }
 
 .preset-prompt-editor {
@@ -982,10 +1018,10 @@
   width: 100%;
   margin-top: var(--space-3);
   padding: calc(var(--space-2) + var(--space-1) / 2) var(--space-3);
-  border: 1px solid var(--border);
+  border: 1px solid var(--color-border);
   border-radius: 10px;
-  background: color-mix(in srgb, var(--bg) 55%, var(--surface));
-  color: var(--text);
+  background: color-mix(in srgb, var(--color-bg) 55%, var(--color-surface));
+  color: var(--color-text);
   font-family: inherit;
   font-size: 13px;
   font-weight: 600;
@@ -998,8 +1034,8 @@
 }
 
 .settings-inline-btn:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--primary) 40%, var(--border));
-  background: color-mix(in srgb, var(--primary) 8%, var(--surface));
+  border-color: color-mix(in srgb, var(--color-primary) 40%, var(--color-border));
+  background: color-mix(in srgb, var(--color-primary) 8%, var(--color-surface));
 }
 
 .settings-inline-btn:disabled {
@@ -1020,9 +1056,9 @@
   padding: 0;
   border: none;
   border-radius: 50%;
-  color: #fff;
+  color: var(--color-on-primary, #fff);
   cursor: pointer;
-  background: linear-gradient(135deg, var(--primary), var(--gradient-primary-end));
+  background: linear-gradient(135deg, var(--color-primary), var(--gradient-primary-end));
   box-shadow: 0 2px 8px rgba(26, 115, 232, 0.35);
   transition: transform 0.15s, opacity 0.2s, box-shadow 0.2s, background 0.2s;
 }
@@ -1043,12 +1079,14 @@
 }
 
 .preset-prompt-save-btn.is-success {
-  background: linear-gradient(135deg, var(--success), #57bb63);
+  background: linear-gradient(135deg, var(--color-success), #57bb63);
+  color: var(--color-on-success, #fff);
   box-shadow: 0 2px 8px rgba(52, 168, 83, 0.35);
 }
 
 .preset-prompt-save-btn.is-error {
-  background: linear-gradient(135deg, var(--danger), #e57373);
+  background: linear-gradient(135deg, var(--color-danger), #e57373);
+  color: var(--color-on-danger, #fff);
   box-shadow: 0 2px 8px rgba(217, 48, 37, 0.35);
 }
 
@@ -1074,7 +1112,7 @@
   margin: var(--space-2) 0 0;
   font-size: 12px;
   line-height: 1.4;
-  color: var(--text-secondary);
+  color: var(--color-text-muted);
 }
 
 .settings-save-status {
@@ -1092,10 +1130,10 @@
   overflow: hidden;
   text-overflow: ellipsis;
   border-radius: 10px;
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--text);
-  box-shadow: 0 4px 16px color-mix(in srgb, var(--text) 10%, transparent);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+  box-shadow: 0 4px 16px color-mix(in srgb, var(--color-text) 10%, transparent);
   opacity: 0;
   visibility: hidden;
   transform: translateY(6px);
@@ -1117,13 +1155,13 @@
 }
 
 .settings-save-status.is-success {
-  border-color: color-mix(in srgb, var(--success) 35%, var(--border));
-  color: var(--success);
+  border-color: color-mix(in srgb, var(--color-success) 35%, var(--color-border));
+  color: var(--color-success);
 }
 
 .settings-save-status.is-error {
-  border-color: color-mix(in srgb, var(--danger) 35%, var(--border));
-  color: var(--danger);
+  border-color: color-mix(in srgb, var(--color-danger) 35%, var(--color-border));
+  color: var(--color-danger);
   white-space: normal;
   max-width: min(280px, calc(100vw - 48px));
 }
@@ -1136,11 +1174,11 @@
   flex: 1;
   padding: calc(var(--space-2) - 1px) var(--space-3);
   border-radius: 999px;
-  background: var(--surface);
-  border: 1px solid var(--border);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
   font-size: 12px;
   font-weight: 500;
-  color: var(--text-secondary);
+  color: var(--color-text-muted);
 }
 
 .conn-status-pill .conn-status {
@@ -1187,7 +1225,7 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: color-mix(in srgb, var(--primary) 55%, var(--border));
+  background: color-mix(in srgb, var(--color-primary) 55%, var(--color-border));
 }
 
 .conv-item {
@@ -1200,19 +1238,19 @@
 }
 
 .conv-item:hover {
-  background: var(--bg);
+  background: var(--color-bg);
 }
 
 .conv-item.active {
   background: rgba(26, 115, 232, 0.1);
   border-color: rgba(26, 115, 232, 0.25);
-  box-shadow: inset 3px 0 0 var(--primary);
+  box-shadow: inset 3px 0 0 var(--color-primary);
 }
 
 body.dark-theme .conv-item.active {
   background: rgba(105, 149, 197, 0.15);
   border-color: rgba(105, 149, 197, 0.35);
-  box-shadow: inset 3px 0 0 var(--primary);
+  box-shadow: inset 3px 0 0 var(--color-primary);
 }
 
 .conv-item-row {
@@ -1234,10 +1272,10 @@ body.dark-theme .conv-item.active {
   width: 40px;
   height: 40px;
   padding: 0;
-  border: 1.5px solid var(--border);
+  border: 1.5px solid var(--color-border);
   border-radius: var(--radius-sm);
-  background: var(--surface);
-  color: var(--text-secondary);
+  background: var(--color-surface);
+  color: var(--color-text-muted);
   cursor: pointer;
   transition:
     background 0.2s var(--ease),
@@ -1248,16 +1286,16 @@ body.dark-theme .conv-item.active {
 }
 
 .conv-search-toggle:hover {
-  color: var(--primary);
-  border-color: color-mix(in srgb, var(--primary) 50%, var(--border));
-  background: color-mix(in srgb, var(--primary) 10%, var(--surface));
+  color: var(--color-primary);
+  border-color: color-mix(in srgb, var(--color-primary) 50%, var(--color-border));
+  background: color-mix(in srgb, var(--color-primary) 10%, var(--color-surface));
 }
 
 .conv-search-toggle.is-active {
-  color: var(--primary);
-  border-color: var(--primary);
-  background: color-mix(in srgb, var(--primary) 14%, var(--surface));
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 22%, transparent);
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary) 14%, var(--color-surface));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-primary) 22%, transparent);
 }
 
 .conv-search-stack {
@@ -1314,12 +1352,12 @@ body.dark-theme .conv-item.active {
   gap: calc(var(--space-1) + var(--space-1) / 2);
   padding: calc(var(--space-1) + var(--space-1) / 2) calc(var(--space-2) + var(--space-1) / 2) calc(var(--space-1) + var(--space-1) / 2) calc(var(--space-3) + var(--space-1) / 2);
   border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  border: 1px solid var(--color-border);
+  background: color-mix(in srgb, var(--color-surface) 94%, transparent);
   backdrop-filter: blur(14px);
   box-shadow:
     0 10px 32px rgba(0, 0, 0, 0.2),
-    0 0 0 1px color-mix(in srgb, var(--primary) 14%, transparent);
+    0 0 0 1px color-mix(in srgb, var(--color-primary) 14%, transparent);
 }
 
 .conv-search-input {
@@ -1350,13 +1388,13 @@ body.dark-theme .conv-item.active {
   border: none;
   border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--text-secondary);
+  color: var(--color-text-muted);
   cursor: pointer;
   transition: background 0.15s var(--ease), color 0.15s var(--ease);
 }
 
 .conv-search-close:hover {
-  background: var(--surface-hover);
+  background: var(--color-surface-hover);
   color: var(--text-primary);
 }
 
@@ -1373,15 +1411,15 @@ body.dark-theme .conv-item.active {
   max-height: min(42vh, 300px);
   overflow-y: auto;
   border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background: color-mix(in srgb, var(--surface) 96%, transparent);
+  border: 1px solid var(--color-border);
+  background: color-mix(in srgb, var(--color-surface) 96%, transparent);
   backdrop-filter: blur(12px);
-  box-shadow: var(--shadow-float);
+  box-shadow: var(--shadow-md);
 }
 
 .conv-search-hit {
   padding: calc(var(--space-2) + var(--space-1) / 2) var(--space-3);
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--color-border) 70%, transparent);
   cursor: pointer;
   transition: background 0.15s var(--ease);
 }
@@ -1392,13 +1430,13 @@ body.dark-theme .conv-item.active {
 
 .conv-search-hit:hover,
 .conv-search-hit:focus-visible {
-  background: color-mix(in srgb, var(--primary) 8%, var(--surface));
+  background: color-mix(in srgb, var(--color-primary) 8%, var(--color-surface));
 }
 
 .conv-search-hit-title {
   font-size: 12px;
   font-weight: 600;
-  color: var(--text-secondary);
+  color: var(--color-text-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1419,8 +1457,8 @@ body.dark-theme .conv-item.active {
   letter-spacing: 0.04em;
   padding: calc(var(--space-1) / 2) calc(var(--space-1) + var(--space-1) / 2);
   border-radius: 4px;
-  color: var(--primary);
-  background: color-mix(in srgb, var(--primary) 12%, transparent);
+  color: var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary) 12%, transparent);
 }
 
 .conv-search-hit-snippet {
@@ -1433,7 +1471,7 @@ body.dark-theme .conv-item.active {
 }
 
 .conv-search-hit-snippet mark {
-  background: color-mix(in srgb, var(--primary) 28%, transparent);
+  background: color-mix(in srgb, var(--color-primary) 28%, transparent);
   color: inherit;
   border-radius: 2px;
   padding: 0 1px;
@@ -1442,7 +1480,7 @@ body.dark-theme .conv-item.active {
 .conv-search-empty {
   padding: var(--space-4) calc(var(--space-3) + var(--space-1) / 2);
   font-size: 13px;
-  color: var(--text-secondary);
+  color: var(--color-text-muted);
   text-align: center;
   list-style: none;
 }
@@ -1450,7 +1488,7 @@ body.dark-theme .conv-item.active {
 .conv-search-empty-title {
   margin: 0 0 4px;
   font-weight: 500;
-  color: var(--text);
+  color: var(--color-text);
 }
 
 .conv-search-empty-hint {
@@ -1462,7 +1500,7 @@ body.dark-theme .conv-item.active {
 .conv-search-skeleton {
   list-style: none;
   padding: calc(var(--space-2) + var(--space-1) / 2) calc(var(--space-3) + var(--space-1) / 2);
-  border-bottom: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--color-border) 65%, transparent);
 }
 
 .conv-search-skeleton:last-child {
@@ -1474,9 +1512,9 @@ body.dark-theme .conv-item.active {
   border-radius: 4px;
   background: linear-gradient(
     90deg,
-    color-mix(in srgb, var(--border) 55%, var(--surface)) 0%,
-    color-mix(in srgb, var(--border) 25%, var(--surface)) 50%,
-    color-mix(in srgb, var(--border) 55%, var(--surface)) 100%
+    color-mix(in srgb, var(--color-border) 55%, var(--color-surface)) 0%,
+    color-mix(in srgb, var(--color-border) 25%, var(--color-surface)) 50%,
+    color-mix(in srgb, var(--color-border) 55%, var(--color-surface)) 100%
   );
   background-size: 200% 100%;
   animation: skeletonShimmer 1.2s ease-in-out infinite;
@@ -1494,9 +1532,17 @@ body.dark-theme .conv-item.active {
 
 .conv-item-title {
   position: relative;
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
   font-weight: 500;
   font-size: 14px;
-  cursor: text;
+  text-align: left;
+  cursor: pointer;
 }
 
 .conv-item-title-text {
@@ -1514,9 +1560,9 @@ body.dark-theme .conv-item.active {
   max-width: min(280px, calc(100vw - 24px));
   padding: var(--space-2) calc(var(--space-2) + var(--space-1) / 2);
   border-radius: 8px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  box-shadow: var(--shadow-float);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  box-shadow: var(--shadow-md);
   font-size: 13px;
   font-weight: 500;
   line-height: 1.35;
@@ -1537,7 +1583,7 @@ body.dark-theme .conv-item.active {
   margin-top: 4px;
   font-size: 11px;
   font-weight: 400;
-  color: var(--text-secondary);
+  color: var(--color-text-muted);
 }
 
 .conv-item-title.is-truncated:hover .conv-item-title-tooltip,
@@ -1560,7 +1606,7 @@ body.dark-theme .conv-item.active {
   margin: -2px -6px;
   border: 1px solid var(--accent);
   border-radius: 6px;
-  background: var(--surface);
+  background: var(--color-surface);
   color: var(--text-primary);
   outline: none;
 }
@@ -1584,7 +1630,7 @@ body.dark-theme .conv-item.active {
   border: none;
   border-radius: 8px;
   background: transparent;
-  color: var(--text-secondary);
+  color: var(--color-text-muted);
   cursor: pointer;
   opacity: 0;
   pointer-events: none;
@@ -1593,7 +1639,7 @@ body.dark-theme .conv-item.active {
 
 .conv-item-delete:hover {
   background: rgba(234, 67, 53, 0.12);
-  color: var(--danger);
+  color: var(--color-danger);
 }
 
 .conv-item-delete:active {
@@ -1604,7 +1650,7 @@ body.dark-theme .conv-item.active {
   opacity: 1 !important;
   pointer-events: auto !important;
   background: rgba(234, 67, 53, 0.22);
-  color: var(--danger);
+  color: var(--color-danger);
   animation: convDeletePulse 1.1s ease-in-out infinite;
 }
 
@@ -1662,8 +1708,8 @@ body.dark-theme .conv-item.active {
   margin-left: 6px;
   vertical-align: middle;
   border-radius: 50%;
-  background: var(--primary);
-  box-shadow: 0 0 0 0 color-mix(in srgb, var(--primary) 50%, transparent);
+  background: var(--color-primary);
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--color-primary) 50%, transparent);
   animation: conv-generating-pulse 1.4s ease-in-out infinite;
 }
 
@@ -1681,7 +1727,7 @@ body.dark-theme .conv-item.active {
 
 .conv-item-meta {
   font-size: 11px;
-  color: var(--text-secondary);
+  color: var(--color-text-muted);
   margin-top: 3px;
 }
 
@@ -1697,7 +1743,7 @@ body.dark-theme .conv-item.active {
   font-weight: var(--type-section-weight);
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--text-secondary);
+  color: var(--color-text-muted);
 }
 
 .conv-group-list {
@@ -1718,7 +1764,7 @@ body.dark-theme .conv-item.active {
   border: none;
   border-radius: 8px;
   background: transparent;
-  color: var(--text-secondary);
+  color: var(--color-text-muted);
   cursor: pointer;
   opacity: 0;
   pointer-events: none;
@@ -1733,8 +1779,8 @@ body.dark-theme .conv-item.active {
 }
 
 .conv-item-menu:hover {
-  background: color-mix(in srgb, var(--primary) 12%, transparent);
-  color: var(--primary);
+  background: color-mix(in srgb, var(--color-primary) 12%, transparent);
+  color: var(--color-primary);
 }
 
 .conv-item-menu-popover {
@@ -1743,8 +1789,8 @@ body.dark-theme .conv-item.active {
   min-width: 168px;
   padding: var(--space-1);
   border-radius: var(--radius-sm);
-  background: var(--surface);
-  border: 1px solid var(--border);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
   box-shadow: var(--shadow-md);
 }
 
@@ -1755,7 +1801,7 @@ body.dark-theme .conv-item.active {
   border: none;
   border-radius: var(--radius-xs);
   background: transparent;
-  color: var(--text);
+  color: var(--color-text);
   font: inherit;
   font-size: var(--type-meta-size);
   text-align: left;
@@ -1764,14 +1810,14 @@ body.dark-theme .conv-item.active {
 
 .conv-item-menu-action:hover,
 .conv-item-menu-action:focus-visible {
-  background: color-mix(in srgb, var(--primary) 10%, var(--surface));
+  background: color-mix(in srgb, var(--color-primary) 10%, var(--color-surface));
   outline: none;
 }
 
 .conv-item-menu-action--danger:hover,
 .conv-item-menu-action--danger:focus-visible {
-  background: color-mix(in srgb, var(--danger) 12%, var(--surface));
-  color: var(--danger);
+  background: color-mix(in srgb, var(--color-danger) 12%, var(--color-surface));
+  color: var(--color-danger);
 }
 
 /* ── Корзина бесед ───────────────────────────────────── */
@@ -1789,9 +1835,9 @@ body.dark-theme .conv-item.active {
   border-radius: 999px;
   font-size: 10px;
   font-weight: 700;
-  background: var(--danger, #ea4335);
+  background: var(--color-danger, #ea4335);
   color: #fff;
-  border: 1px solid var(--surface);
+  border: 1px solid var(--color-surface);
 }
 
 .floating-settings .icon-btn.small.floating {
@@ -1799,12 +1845,12 @@ body.dark-theme .conv-item.active {
 }
 
 .floating-settings .icon-btn.small.floating.is-active {
-  background: color-mix(in srgb, var(--primary) 12%, transparent);
+  background: color-mix(in srgb, var(--color-primary) 12%, transparent);
   opacity: 1;
 }
 
 .floating-settings .icon-btn.small.floating.is-active svg {
-  stroke: var(--primary);
+  stroke: var(--color-primary);
 }
 
 .conv-sidebar-sheet.trash-tab-open .conv-list,
@@ -1819,7 +1865,7 @@ body.dark-theme .conv-item.active {
   min-height: 0;
   flex: 1;
   padding: calc(var(--space-2) + var(--space-1) / 2) calc(var(--space-2) + var(--space-1) / 2) 72px;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--color-border);
 }
 
 .conv-trash-header {
@@ -1882,7 +1928,7 @@ body.dark-theme .conv-item.active {
 }
 
 .conv-trash-item.delete-pending {
-  background: color-mix(in srgb, var(--danger, #ea4335) 12%, transparent);
+  background: color-mix(in srgb, var(--color-danger, #ea4335) 12%, transparent);
 }
 
 .conv-trash-item-row {
@@ -1908,7 +1954,7 @@ body.dark-theme .conv-item.active {
 
 .conv-trash-item-meta {
   font-size: 11px;
-  color: var(--text-secondary);
+  color: var(--color-text-muted);
   margin-top: 2px;
   line-height: 1.3;
 }
@@ -1930,24 +1976,24 @@ body.dark-theme .conv-item.active {
   border: none;
   border-radius: 8px;
   background: transparent;
-  color: var(--text-secondary);
+  color: var(--color-text-muted);
   cursor: pointer;
   transition: color 0.15s var(--ease), background 0.15s var(--ease);
 }
 
 .conv-trash-restore:hover {
-  color: var(--primary);
-  background: color-mix(in srgb, var(--primary) 14%, transparent);
+  color: var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary) 14%, transparent);
 }
 
 .conv-trash-delete:hover {
-  color: var(--danger, #ea4335);
-  background: color-mix(in srgb, var(--danger, #ea4335) 14%, transparent);
+  color: var(--color-danger, #ea4335);
+  background: color-mix(in srgb, var(--color-danger, #ea4335) 14%, transparent);
 }
 
 .conv-trash-delete.delete-armed {
   color: #fff;
-  background: var(--danger, #ea4335);
+  background: var(--color-danger, #ea4335);
   animation: conv-delete-armed-pulse 1.2s ease-in-out infinite;
 }
 

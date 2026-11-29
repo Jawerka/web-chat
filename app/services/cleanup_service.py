@@ -91,10 +91,10 @@ def run_filesystem_cleanup() -> dict[str, int]:
         media_utils.GENERATED_THUMB_ROOT,
         settings.generated_retention_days,
     )
-    uploads = cleanup_directory_by_mtime(
-        media_utils.UPLOAD_ROOT,
-        settings.upload_retention_days,
-    )
+    # Нельзя оценить привязку к беседе только по mtime файла. Старые, но
+    # используемые документы очищает DB-backed cleanup_stale_attachments;
+    # незарегистрированные файлы оставляем как безопасные сироты.
+    uploads = 0
     total = generated + uploads
     if total:
         logger.info(

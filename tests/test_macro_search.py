@@ -33,8 +33,8 @@ def test_keyword_score_alias_match() -> None:
 
 
 @pytest.mark.asyncio
-async def test_search_macros_keyword(client: AsyncClient) -> None:
-    await client.post(
+async def test_search_macros_keyword(admin_client: AsyncClient) -> None:
+    await admin_client.post(
         "/api/prompt-macros",
         json={
             "category": "character",
@@ -43,7 +43,7 @@ async def test_search_macros_keyword(client: AsyncClient) -> None:
             "sort_order": 0,
         },
     )
-    await client.post(
+    await admin_client.post(
         "/api/prompt-macros",
         json={
             "category": "environment",
@@ -52,7 +52,7 @@ async def test_search_macros_keyword(client: AsyncClient) -> None:
             "sort_order": 1,
         },
     )
-    r = await client.get("/api/prompt-macros/search", params={"q": "rainbow pegasus"})
+    r = await admin_client.get("/api/prompt-macros/search", params={"q": "rainbow pegasus"})
     assert r.status_code == 200
     hits = r.json()
     assert len(hits) >= 1

@@ -127,7 +127,8 @@
       : '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>';
 
   const MESSAGE_STATUS_HTML = `
-  <div class="message-status" role="status" aria-live="polite">
+  <div class="message-status" aria-live="off">
+    <span class="sr-only message-status-announcement" aria-live="polite" aria-atomic="true"></span>
     <div class="message-status-preview-wrap hidden" aria-hidden="true" data-active-preview-index="0">
       <img class="message-status-preview is-active" data-preview-buffer="0" alt="" decoding="async" />
       <img class="message-status-preview is-buffer" data-preview-buffer="1" alt="" decoding="async" />
@@ -175,7 +176,10 @@
       app._showMessagesSkeleton();
     }
 
-    const messages = await app.api(`/api/conversations/${app.currentConvId}/messages?limit=100`);
+    const conversationId = app.currentConvId;
+    const selectionRevision = app._conversationSelectionRevision;
+    const messages = await app.api(`/api/conversations/${conversationId}/messages?limit=100`);
+    if (app.currentConvId !== conversationId || app._conversationSelectionRevision !== selectionRevision) return;
     app._messagesLoading = false;
     app.$.chatMessages?.classList.remove('is-loading');
     dedupeMessageRows(app, {
@@ -839,7 +843,7 @@
 
   function onMessageDeleteClick(app, messageId, role, btn) {
     if (app._pendingDeleteMessageId === messageId) {
-      void executeDeleteMessage(app, messageId, role);
+      scheduleDeleteMessage(app, messageId, role);
       return;
     }
     cancelPendingMessageDelete(app);
@@ -865,37 +869,82 @@
     app._pendingDeleteMessageRole = null;
   }
 
-  async function executeDeleteMessage(app, messageId, role) {
-    cancelPendingMessageDelete(app);
+  function scheduleDeleteMessage(app, messageId, role) {
+    const conversationId = app.currentConvId;
     const row = findRow(app, messageId);
-    if (!row) return;
-
-    if (app.editingMessageId === messageId) {
-      app._cancelMessageEdit();
-    }
-
-    if (app.streaming) {
-      app.socket?.cancel();
-    }
-
+    if (!conversationId || !row) return;
     const cascade = role === 'user';
-    app.log?.info('msg', `Удаление ${role} ${messageId} cascade=${cascade}`);
+    const rows = [...app.$.chatMessages.querySelectorAll('.message-row')];
+    const index = rows.indexOf(row);
+    const affectedRows = cascade ? rows.slice(index) : [row];
+    const affectedIds = affectedRows.map((item) => item.dataset.messageId).filter(Boolean);
+    cancelPendingMessageDelete(app);
+    WebChatConversations.cancelPendingDelete(app);
+    cancelMessageImageDelete(app);
 
-    if (cascade) {
-      removeFollowingRows(app, row, true);
-    } else {
-      row.remove();
+    if (app._pendingMessageUndo) {
+      clearTimeout(app._pendingMessageUndo.timer);
+      void commitScheduledDelete(app, app._pendingMessageUndo);
     }
-    app._messagesFingerprint = `opt-del-${Date.now()}`;
+
+    for (const item of affectedRows) item.classList.add('delete-pending');
+    const pending = {
+      conversationId,
+      messageId,
+      role,
+      cascade,
+      affectedIds,
+      timer: null,
+    };
+    pending.timer = setTimeout(() => {
+      if (app._pendingMessageUndo === pending) app._pendingMessageUndo = null;
+      void commitScheduledDelete(app, pending);
+    }, 8000);
+    app._pendingMessageUndo = pending;
+    const count = Math.max(1, affectedRows.length);
+    const countWord = count === 1
+      ? 'сообщение'
+      : (count % 10 >= 2 && count % 10 <= 4 && (count % 100 < 12 || count % 100 > 14)
+        ? 'сообщения'
+        : 'сообщений');
+    window.WebChatToast?.show(`Удалено ${count} ${countWord}`, 'info', 8000, {
+      label: 'Отменить',
+      onClick: () => {
+        if (app._pendingMessageUndo !== pending) return;
+        clearTimeout(pending.timer);
+        app._pendingMessageUndo = null;
+        for (const id of pending.affectedIds) {
+          findRow(app, id)?.classList.remove('delete-pending');
+        }
+      },
+    });
+  }
+
+  async function commitScheduledDelete(app, pending) {
+    if (app.currentConvId === pending.conversationId) {
+      const row = findRow(app, pending.messageId);
+      if (row) {
+        if (pending.affectedIds.includes(app.editingMessageId)) app._cancelMessageEdit();
+        if (app.streaming) app.socket?.cancel();
+        if (pending.cascade) removeFollowingRows(app, row, true);
+        else row.remove();
+        app._messagesFingerprint = `opt-del-${Date.now()}`;
+      }
+    }
+
+    app.log?.info(
+      'msg',
+      `Удаление ${pending.role} ${pending.messageId} cascade=${pending.cascade}`,
+    );
 
     try {
       await app.api(
-        `/api/conversations/${app.currentConvId}/messages/${messageId}?cascade=${cascade}`,
+        `/api/conversations/${pending.conversationId}/messages/${pending.messageId}?cascade=${pending.cascade}`,
         { method: 'DELETE' },
       );
     } catch (err) {
       app.showError(err.message);
-      if (app.currentConvId) {
+      if (app.currentConvId === pending.conversationId) {
         await load(app, { force: true, preserveScroll: true });
       }
     }
@@ -914,6 +963,14 @@
     if (!row) return;
 
     const text = extractMessagePlainText(app, row, role);
+    if (app.$.editModeBanner) {
+      if (app.$.editModeLabel) {
+        app.$.editModeLabel.textContent = role === 'user'
+          ? 'Редактирование вашего сообщения'
+          : 'Редактирование ответа ассистента';
+      }
+      app.$.editModeBanner.classList.remove('hidden');
+    }
     if (role === 'user') {
       app.$.userInput.placeholder = 'Enter — сохранить и перегенерировать ответ';
       await enterUserMessageEdit(app, messageId, row, text);
@@ -1121,10 +1178,11 @@
   }
 
   function numberImageFrames(grid) {
-    [...grid.children].forEach((frame, index) => {
+    [...grid.querySelectorAll(':scope > .message-image-frame')].forEach((frame, index) => {
       frame.dataset.imageNumber = String(index + 1);
       const img = frame.querySelector('img');
       if (img) img.alt = `Изображение ${index + 1}`;
+      if (img) img.setAttribute('aria-label', `Открыть изображение ${index + 1}`);
     });
   }
 
@@ -1133,7 +1191,8 @@
     for (const raw of urls || []) {
       const resolved = mediaFullUrl(raw);
       if (!resolved || gridHasImageKey(app, grid, resolved)) continue;
-      grid.appendChild(createImage(app, resolved));
+      const slot = grid.querySelector(':scope > .message-generation-slot');
+      grid.insertBefore(createImage(app, resolved), slot || null);
       added += 1;
     }
     numberImageFrames(grid);
@@ -1169,6 +1228,14 @@
     img.src = preview;
     img.dataset.url = full;
     img.alt = 'Изображение';
+    img.tabIndex = 0;
+    img.setAttribute('role', 'button');
+    img.setAttribute('aria-label', 'Открыть изображение');
+    img.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      app.openLightbox(img.dataset.url || full);
+    });
     img.loading = 'lazy';
     img.decoding = 'async';
     img.addEventListener('error', () => {
@@ -1310,6 +1377,7 @@
     const grid = row?.querySelector('.message-images');
     const msgEl = row?.querySelector('.chat-message');
     frame.remove();
+    if (grid) numberImageFrames(grid);
     if (grid && !grid.children.length && msgEl) {
       msgEl.classList.remove('has-images');
     }

@@ -27,12 +27,8 @@ class RingBufferHandler(logging.Handler):
             return
         with _LOCK:
             _BUFFER.append(line)
-        try:
-            from app.api.ws_events import schedule_logs_append
-
-            schedule_logs_append(line)
-        except Exception:
-            pass
+        # Логи могут содержать данные других пользователей; не отправлять их
+        # всем подписчикам системного WebSocket. Чтение доступно через admin API.
 
 
 def set_main_event_loop(loop: asyncio.AbstractEventLoop | None) -> None:

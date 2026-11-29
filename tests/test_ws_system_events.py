@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import uuid
 from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
 
-from app.api.ws_events import broadcast_gallery_update, schedule_logs_append
+from app.api.ws_events import broadcast_gallery_update
 from app.api.ws_manager import manager
-from app.db.session import dispose_database, init_db
+from app.db.session import dispose_database
 from app.main import create_app
 from tests.safety import safe_configure_database
 
@@ -22,12 +23,14 @@ def sync_client(tmp_path, monkeypatch):
 
     async def _init() -> None:
         await dispose_database()
-        safe_configure_database(db_url)
-        await init_db()
 
     import asyncio as aio
 
     aio.run(_init())
+    # Let TestClient's lifespan initialize the DB on its own event loop. Opening
+    # SQLite here on a temporary asyncio.run() loop leaves aiosqlite workers
+    # alive after that loop closes and can fail later tests during thread teardown.
+    safe_configure_database(db_url)
 
     noop = type("T", (), {})()
     stop = type("E", (), {"set": lambda self: None})()
@@ -41,6 +44,7 @@ def sync_client(tmp_path, monkeypatch):
     app = create_app()
     with TestClient(app) as client:
         yield client
+        client.portal.call(dispose_database)
 
 
 def test_ws_events_ping(sync_client: TestClient) -> None:
@@ -87,18 +91,13 @@ async def test_broadcast_gallery_update_user_scoped() -> None:
 
 
 @pytest.mark.asyncio
-async def test_schedule_logs_append_batches() -> None:
+async def test_logs_append_is_never_broadcast_to_system_subscribers() -> None:
     ws = AsyncMock()
     manager._system_websockets.add(ws)
+    manager._system_subscriber_ids[ws] = None
     try:
-        schedule_logs_append("line-a")
-        schedule_logs_append("line-b")
-        await asyncio.sleep(0.55)
-        assert ws.send_json.await_count >= 1
-        payload = ws.send_json.await_args.args[0]
-        assert payload["type"] == "logs_append"
-        assert "line-a" in payload["lines"]
-        assert "line-b" in payload["lines"]
+        await manager.broadcast_system({"type": "logs_append", "lines": ["private"]})
+        ws.send_json.assert_not_awaited()
     finally:
         manager.disconnect_system(ws)
 
@@ -261,18 +260,20 @@ async def test_scoped_system_events_exclude_anonymous(
 
 
 @pytest.mark.asyncio
-async def test_authenticated_mode_excludes_anonymous_log_subscriber(monkeypatch):
-    """Даже старый анонимный подписчик не получает общий журнал при auth."""
+async def test_authenticated_mode_never_broadcasts_logs(monkeypatch):
+    """Включённая авторизация не меняет запрет на WS-журналы."""
     from app.api.ws_manager import ConnectionManager
     from app.config import settings
 
     monkeypatch.setattr(settings, "auth_enabled", True)
     cm = ConnectionManager()
-    ws = AsyncMock()
-    cm._system_websockets = {ws}
-    cm._system_subscriber_ids = {ws: None}
+    anonymous = AsyncMock()
+    admin = AsyncMock()
+    cm._system_websockets = {anonymous, admin}
+    cm._system_subscriber_ids = {anonymous: None, admin: uuid.uuid4()}
     await cm.broadcast_system({"type": "logs_append", "lines": ["private"]})
-    ws.send_json.assert_not_awaited()
+    anonymous.send_json.assert_not_awaited()
+    admin.send_json.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -291,18 +292,3 @@ async def test_public_single_operator_keeps_legacy_gallery_updates(monkeypatch):
     cm._system_subscriber_ids = {ws: None}
     await cm.broadcast_system({"type": "gallery_update"}, target_user_id=uuid.uuid4())
     ws.send_json.assert_awaited_once()
-
-
-def test_schedule_logs_append_ignores_closed_main_loop(monkeypatch: pytest.MonkeyPatch) -> None:
-    from app.api import ws_events
-
-    closed_loop = asyncio.new_event_loop()
-    closed_loop.close()
-    monkeypatch.setattr("app.logging_buffer.get_main_event_loop", lambda: closed_loop)
-    ws_events._logs_flush_task = None
-    ws_events._logs_batch = []
-
-    ws_events.schedule_logs_append("late log")
-
-    assert ws_events._logs_flush_task is None
-    assert ws_events._logs_batch == []

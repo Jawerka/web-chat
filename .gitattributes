@@ -1,4 +1,6 @@
 # Support existing Windows CRLF files while checking real whitespace defects.
 * whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+# Keep executable shell scripts runnable when the worktree is checked out on Windows.
+*.sh text eol=lf
 # Two trailing spaces are an intentional Markdown line break.
 *.md whitespace=-blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
