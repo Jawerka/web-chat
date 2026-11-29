@@ -3304,7 +3304,7 @@ class ChatApp {
           body: JSON.stringify({
             asset_id: target.id,
             conversation_id: this.currentConvId,
-            draft_id: WebChatComposer.getDraftId(),
+            draft_id: WebChatComposer.getDraftId(this),
             original_name: `Ответ ${answerNumber || 1} · Изображение ${number || 1}.png`,
           }),
         });

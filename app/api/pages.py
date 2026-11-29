@@ -15,6 +15,9 @@ router = APIRouter(tags=["pages"])
 
 _CHAT_CACHE_BUST_JS = (
     "chat.js",
+    "chat-appearance.js",
+    "theme-boot.js",
+    "chat-lightbox.js",
     "chat-ws.js",
     "chat-composer.js",
     "chat-messages.js",
@@ -24,6 +27,13 @@ _CHAT_CACHE_BUST_JS = (
     "chat/streaming-controller.js",
     "chat/send-controller.js",
     "chat/sidebar-controller.js",
+)
+_CHAT_CACHE_BUST_CSS = (
+    "css/chat-layout.css",
+    "css/chat-composer.css",
+    "css/chat-sidebar.css",
+    "css/chat-messages.css",
+    "css/usability.css",
 )
 
 
@@ -60,7 +70,7 @@ async def chat_page(request: Request) -> HTMLResponse:
             "static_js_v": _static_asset_cache_bust(
                 *(f"js/{name}" for name in _CHAT_CACHE_BUST_JS)
             ),
-            "static_css_v": _static_asset_cache_bust("css/chat-messages.css", "css/usability.css"),
+            "static_css_v": _static_asset_cache_bust(*_CHAT_CACHE_BUST_CSS),
         },
     )
 

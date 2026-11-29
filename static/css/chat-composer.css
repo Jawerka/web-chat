@@ -767,7 +767,11 @@
   }
 
   .chat-messages-wrap {
-    padding: calc(var(--space-5) * 2 + 16px + env(safe-area-inset-top, 0px)) var(--space-3) calc(var(--space-4) + var(--space-1) + var(--composer-scroll-pad) + env(safe-area-inset-bottom, 0px)) var(--space-3);
+    padding: calc(138px + env(safe-area-inset-top, 0px)) var(--space-3) calc(var(--space-4) + var(--space-1) + var(--composer-scroll-pad) + env(safe-area-inset-bottom, 0px)) var(--space-3);
+  }
+
+  .chat-history:not(.hidden) .chat-messages-wrap {
+    padding-top: var(--space-4);
   }
 
   .chat-composer {
@@ -811,16 +815,26 @@
   }
 
   .chat-preset-toolbar {
-    top: max(10px, env(safe-area-inset-top, 0px));
-    left: max(56px, calc(10px + env(safe-area-inset-left, 0px)));
-    max-width: min(320px, calc(100vw - 72px));
+    align-self: stretch;
+    margin: 6px max(10px, env(safe-area-inset-right, 0px)) 0 max(10px, env(safe-area-inset-left, 0px));
+    transform: none;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 5px;
+    width: auto;
+    max-width: none;
+    padding: 7px 9px 8px;
+    border-radius: 14px;
   }
 
-  .mode-segments { max-width: calc(100vw - 72px); overflow-x: auto; }
-  .mode-segments button { min-height: 40px; padding-inline: 9px; font-size: 12px; }
+  .chat-preset-toolbar-row { width: 100%; }
+  .chat-preset-toolbar-label { display: none; }
+  .mode-segments { display: flex; flex: 1 1 auto; min-width: 0; overflow-x: auto; }
+  .mode-segments button { flex: 1 0 auto; min-height: 38px; padding-inline: 8px; font-size: 12px; }
+  .chat-mode-hint { max-width: none; font-size: 11px; }
 
   .chat-preset-toolbar.has-img2img-preset {
-    max-width: min(280px, calc(100vw - 72px));
+    max-width: none;
   }
 
   .chat-preset-toolbar.has-img2img-preset .chat-preset-select-wrap {

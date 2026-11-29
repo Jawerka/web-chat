@@ -79,6 +79,50 @@ test('txt2img tool start reserves the requested number of image slots', () => {
   assert.equal(app._generationAspectRatio, 1.5);
 });
 
+test('attaching a DB image sends the current composer draft ID', async () => {
+  const ctx = vm.createContext({
+    document: {addEventListener() {}},
+    window: {},
+    console,
+  });
+  vm.runInContext(source('static/js/chat/constants.js'), ctx);
+  vm.runInContext(source('static/js/chat.js') + '\nglobalThis.App = ChatApp;', ctx);
+  const app = Object.create(ctx.App.prototype);
+  let request;
+  const appRef = app;
+  ctx.mediaFullUrl = value => value;
+  ctx.parseMediaGalleryTarget = () => ({source: 'db', id: 'asset-42'});
+  ctx.WebChatMessages = {imageUrlKey: value => value};
+  ctx.WebChatComposer = {
+    getDraftId(value) {
+      assert.equal(value, appRef);
+      return 'draft-42';
+    },
+    renderAttachmentChip() {},
+    saveDraft() {},
+  };
+  ctx.fetch = async (url, options) => {
+    request = {url, options};
+    return {ok: true, json: async () => ({attachments: [{id: 'attachment-42'}]})};
+  };
+  app.currentConvId = 'conversation-42';
+  app.pendingAttachments = [];
+  app.$ = {
+    chatMessages: {querySelectorAll: () => []},
+    attachmentStrip: {classList: {remove() {}}},
+    userInput: {focus() {}},
+  };
+  app._offerImg2imgPreset = () => {};
+  app.showError = message => assert.fail(message);
+
+  await app.attachImageUrlToComposer('/media/asset/asset-42');
+
+  assert.equal(request.url, '/api/upload/from-asset');
+  assert.equal(JSON.parse(request.options.body).draft_id, 'draft-42');
+  assert.equal(JSON.parse(request.options.body).asset_id, 'asset-42');
+  assert.equal(app.pendingAttachments[0].id, 'attachment-42');
+});
+
 test('SD progress combines frame count and step detail and puts preview in the slot', () => {
   const app = appContext();
   let shown;

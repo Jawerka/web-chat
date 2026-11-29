@@ -9,7 +9,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import socket
 import threading
+import time
 import uuid
 from collections.abc import Awaitable, Callable
 from typing import Any
@@ -26,6 +28,7 @@ from app.integrations.mcp_auth import (
 )
 from app.integrations.mcp_loop import run_on_main_loop
 from app.integrations.sd_tools import register_sd_tools
+from app.logging_setup import restore_logging
 
 logger = logging.getLogger(__name__)
 
@@ -130,11 +133,31 @@ def _run_mcp() -> None:
         port,
         settings.mcp_timeout,
     )
+    _restore = threading.Thread(
+        target=_restore_logging_after_mcp_bind,
+        args=(port,),
+        name="mcp-logging-restore",
+        daemon=True,
+    )
+    _restore.start()
     mcp.run(
         transport="streamable-http",
         host=settings.web_host,
         port=port,
+        uvicorn_config={"log_config": None},
     )
+
+
+def _restore_logging_after_mcp_bind(port: int) -> None:
+    """Reapply app handlers after Uvicorn's in-process MCP server is ready."""
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.25):
+                restore_logging()
+                return
+        except OSError:
+            time.sleep(0.1)
 
 
 def start_mcp_background() -> threading.Thread:
