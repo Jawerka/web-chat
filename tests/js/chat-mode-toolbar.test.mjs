@@ -46,3 +46,11 @@ test('native mode options use the active theme colors', () => {
   assert.match(options, /color: var\(--color-text\)/);
   assert.match(css, /\.chat-preset-select \{ color-scheme: inherit;/);
 });
+
+test('composer reserves full width for text and places tools in a footer', () => {
+  const css = read('static/css/chat-composer.css');
+  assert.match(css, /grid-template-areas: "input input input" "attachments mode actions"/);
+  assert.match(css, /\.composer-input-wrap \{ grid-area: input; width: 100%/);
+  const html = read('templates/chat.html');
+  assert.ok(html.indexOf('id="user-input"') < html.indexOf('composer-toolbar composer-toolbar--start'));
+});
