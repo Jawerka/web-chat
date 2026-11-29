@@ -1495,3 +1495,73 @@
 .composer-input-row .img2img-gen-preset-panel {
   right: 12px; bottom: calc(100% + 8px); width: min(360px, calc(100% - 24px));
 }
+
+/* Текст использует всю ширину, инструменты — отдельную нижнюю строку. */
+.chat-composer-card .composer-input-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-areas: "input input input" "attachments mode actions";
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+.chat-composer-card .composer-input-wrap { grid-area: input; width: 100%; }
+.chat-composer-card .composer-toolbar--start { grid-area: attachments; }
+.chat-composer-card .composer-input-row > .chat-preset-toolbar {
+  grid-area: mode; margin: 0; align-self: center;
+}
+.chat-composer-card .composer-toolbar--end { grid-area: actions; }
+.chat-composer-card .chat-input { border-radius: 12px; }
+.chat-composer-card .edit-mode-banner {
+  padding: 4px 8px; margin-bottom: 6px; min-height: 32px;
+  background: transparent; border: 0; border-radius: 0;
+}
+.chat-composer-card .edit-mode-cancel { min-height: 32px; }
+@media (max-width: 768px) {
+  .chat-composer-card .composer-input-row { column-gap: 4px; }
+  .chat-composer-card .composer-mode-select {
+    width: 100px; max-width: 100px; flex-basis: 100px;
+  }
+}
+
+/* Единая поверхность редактора вместо поля внутри второй карточки. */
+.chat-composer-card {
+  border-radius: 22px;
+  padding: 10px 12px 8px;
+  box-shadow: none;
+  transition: border-color .16s ease;
+}
+.chat-composer-card:focus-within {
+  border-color: color-mix(in srgb, var(--color-primary) 65%, var(--color-border));
+}
+.chat-composer-card .chat-input,
+.chat-composer-card .chat-input:focus {
+  outline: none;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  border-radius: 10px;
+  padding-inline: 8px;
+}
+.chat-composer-card .composer-input-wrap {
+  padding-bottom: 6px;
+  border-bottom: 1px solid color-mix(in srgb, var(--color-border) 65%, transparent);
+}
+.chat-composer-card .composer-input-row { row-gap: 6px; }
+.chat-composer-card .composer-toolbar--start { gap: 2px; }
+.chat-composer-card .composer-tool-btn { border-radius: 10px; }
+.chat-composer-card .chat-preset-select {
+  background: transparent; box-shadow: none; border: 0;
+  color: var(--color-text-muted); font-weight: 500;
+}
+.chat-composer-card .chat-preset-select:hover { color: var(--color-text); }
+.chat-composer-card .composer-action-btn { border-radius: 12px; }
+.chat-composer-card:has(.composer-input-row.drag-over) {
+  border-color: var(--color-accent-cyan);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-accent-cyan) 25%, transparent);
+}
+@media (max-width: 768px) {
+  .chat-composer-card { border-radius: 20px; padding: 8px 10px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-composer-card { transition: none; }
+}
