@@ -120,7 +120,7 @@ async def main() -> None:
                 img_exts | {".pdf"},
             ),
             "backups_database_archives": len(
-                list((ROOT / "data/backups/database").glob("*.tar.gz")),
+                list((ROOT / "data/backups/database").glob("*.tar.gz*")),
             ),
         },
         "database": await db_stats(),

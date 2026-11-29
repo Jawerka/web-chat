@@ -66,7 +66,7 @@ mtmd_helper_bitmap_init_from_buf: failed to decode image bytes
 
 **Симптомы:** badge `!`; service worker `[booru-web-chat]`.
 
-1. Extension **1.0.2+**, Reload в `chrome://extensions`.
+1. Extension **1.0.4+**, Reload в `chrome://extensions`.
 2. Login в web-chat в том же браузере.
 3. Options → base URL + host permission.
 4. Документация: [`extensions/booru-web-chat/API.md`](../extensions/booru-web-chat/API.md).

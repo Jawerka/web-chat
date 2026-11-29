@@ -579,6 +579,15 @@ REST: `/api/prompt-macros`, `GET /api/prompt-macros/search?q=`, `POST /api/promp
 
 Использование: внешние агенты (IDE, скрипты). Сам чат MCP **не вызывает** по сети — только `ToolExecutor`.
 
+При включённой авторизации MCP принимает действующий `webchat_session` как Bearer;
+сессия должна принадлежать активному пользователю. Относитесь к этому токену как
+к паролю: он даёт доступ к инструментам в пределах срока web-сессии. Вызовы
+`generate_image_tool`, `img2img_tool`, `upscale_images_tool`, `extract_text`,
+`search_conversation_documents` и `get_gallery_tool` требуют UUID `conversation_id`
+пользовательской беседы; вложения и изображения проверяются по владельцу и
+беседе. `web_search` требует только scope `web:search`. Если авторизация web-chat
+выключена, MCP закрыт.
+
 ---
 
 ## Деплой и эксплуатация

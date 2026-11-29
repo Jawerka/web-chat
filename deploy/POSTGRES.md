@@ -115,6 +115,6 @@ systemctl stop web-chat
 systemctl start web-chat
 ```
 
-Архивы: `data/backups/database/web-chat-db-*.tar.gz` (не более 3 штук).
+Архивы: `data/backups/database/web-chat-db-*.tar.gz.age` (не более 3 штук; age-encrypted).
 
 Тесты: `tests/test_etl_sqlite_to_postgres.py` (SQLite→SQLite без живого Postgres).

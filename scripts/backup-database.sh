@@ -4,6 +4,7 @@
 #   ./scripts/backup-database.sh
 #   WEB_CHAT_DB_BACKUP_KEEP=5 ./scripts/backup-database.sh
 set -euo pipefail
+umask 077
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export WEB_CHAT_ROOT="${WEB_CHAT_ROOT:-${ROOT}}"

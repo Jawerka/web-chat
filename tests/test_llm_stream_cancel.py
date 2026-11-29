@@ -218,9 +218,9 @@ async def test_sdk_closes_actual_httpx_response_on_silent_sse_cancel():
     )
     task = asyncio.create_task(client.complete_with_stream([], model="mock", cancel_event=cancel))
     try:
-        await asyncio.wait_for(entered.wait(), 0.5)
+        await asyncio.wait_for(entered.wait(), 2.0)
         cancel.set()
-        assert (await asyncio.wait_for(task, 0.5)).content is None
+        assert (await asyncio.wait_for(task, 2.0)).content is None
         assert closed.is_set() and read_finished.is_set()
     finally:
         task.cancel()

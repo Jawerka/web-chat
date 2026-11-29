@@ -2,7 +2,15 @@
 
 Единый каталог: **`data/backups/database/`** (на сервере: `WEB_CHAT_DB_BACKUP_DIR`, например `/var/backups/web-chat/database`).
 
-Каждый запуск создаёт **один** архив `web-chat-db-<UTC-stamp>.tar.gz`. Хранится не более **3** архивов (ротация при каждом новом бэкапе). Старые имена `web-chat-backup-*` / `web-chat-pg-backup-*` по-прежнему видны в `--list` для восстановления.
+Каждый запуск создаёт **один зашифрованный** архив `web-chat-db-<UTC-stamp>.tar.gz.age`. Хранится не более **3** архивов (ротация при каждом новом бэкапе). Старые имена `web-chat-backup-*` / `web-chat-pg-backup-*` и прежние `.tar.gz` по-прежнему видны в `--list` для восстановления.
+
+Шифрование выполняется через [`age`](https://github.com/FiloSottile/age). Установите его на сервере (`apt install age`) и задайте публичный recipient `WEB_CHAT_BACKUP_AGE_RECIPIENT` в `.env`. Без recipient и `AUTH_SECRET` скрипт откажется создавать backup. Архив содержит БД, выбранные файлы, manifest и отдельную копию `AUTH_SECRET`; содержимое защищено age целиком. Приватный identity храните офлайн или в другом защищённом месте, никогда в каталоге проекта/backup или Git. Для восстановления передайте его отдельно:
+
+```bash
+./scripts/restore-database.sh --identity /secure/offline/web-chat-backup-age.txt --yes
+```
+
+При ротации recipient старые identity нужны для чтения архивов, созданных до смены ключа. Сохраните соответствующие identity как минимум на срок хранения backup.
 
 ## Бэкап
 
@@ -18,8 +26,10 @@ Production:
 
 ```bash
 ./deploy/backup-database.sh
-# полный (БД + файлы в одном архиве):
-WEB_CHAT_BACKUP_GENERATED=1 WEB_CHAT_BACKUP_UPLOADS=1 ./deploy/backup-data.sh
+# полный (БД + uploads; generated добавляется отдельно):
+./deploy/backup-data.sh
+# включить также generated:
+WEB_CHAT_BACKUP_GENERATED=1 ./deploy/backup-data.sh
 ```
 
 Переменные:
@@ -30,7 +40,11 @@ WEB_CHAT_BACKUP_GENERATED=1 WEB_CHAT_BACKUP_UPLOADS=1 ./deploy/backup-data.sh
 | `WEB_CHAT_DB_BACKUP_KEEP` | `3` | Сколько архивов хранить |
 | `WEB_CHAT_PG_DUMP_FORMAT` | `custom` | `custom` (`.dump`) или `plain` (`.sql.gz`) |
 | `WEB_CHAT_BACKUP_GENERATED` | `0` | Включить `data/generated/` в архив |
-| `WEB_CHAT_BACKUP_UPLOADS` | `0` | Включить `data/uploads/` в архив |
+| `WEB_CHAT_BACKUP_UPLOADS` | `0` в `backup-all.sh`, `1` в production `backup-data.sh` | Включить `data/uploads/` в архив |
+
+Зашифрованный архив создаётся во временном каталоге с правами только для владельца
+процесса и атомарно перемещается в backup-каталог после завершения `age`. В backup
+каталог никогда не записывается незашифрованный tar.gz.
 
 Cron (ежедневно в 03:00):
 
@@ -46,17 +60,27 @@ Cron (ежедневно в 03:00):
 systemctl stop web-chat
 
 ./scripts/restore-database.sh --list
-./scripts/restore-database.sh --yes
-./scripts/restore-database.sh --index 2 --yes
-./scripts/restore-database.sh --stamp 20260523T120000Z --yes
+./scripts/restore-database.sh --identity /secure/offline/web-chat-backup-age.txt --yes
+./scripts/restore-database.sh --index 2 --identity /secure/offline/web-chat-backup-age.txt --yes
+./scripts/restore-database.sh --stamp 20260523T120000Z --identity /secure/offline/web-chat-backup-age.txt --yes
 ```
 
 Перед восстановлением создаётся **страховочный бэкап** текущей БД (если не указано `--no-safety-backup`).
 
-`restore-database.sh` восстанавливает **только базу данных**. Файлы `data/generated/` и `data/uploads/` из полного архива (`backup_type: full`) при необходимости распакуйте вручную:
+`restore-database.sh` восстанавливает **только базу данных**. Файлы `data/generated/` и `data/uploads/` из полного архива (`backup_type: full`) при необходимости расшифруйте и распакуйте вручную:
 
 ```bash
-tar -xzf web-chat-db-….tar.gz -C /tmp/restore-inspect data/generated data/uploads
+mkdir -p /tmp/restore-inspect
+age -d -i /secure/offline/web-chat-backup-age.txt -o /tmp/restore-inspect.tar.gz web-chat-db-….tar.gz.age
+tar -xzf /tmp/restore-inspect.tar.gz -C /tmp/restore-inspect data/generated data/uploads
+```
+
+Если требуется восстановить `AUTH_SECRET`, извлеките его отдельно из расшифрованного
+архива и перенесите в защищённый `.env` вручную. Не выводите значение в логи и не
+сохраняйте его в репозитории:
+
+```bash
+tar -xOf /tmp/restore-inspect.tar.gz ./data/key-material/auth-secret.txt
 ```
 
 ## Содержимое архива (manifest v2)
@@ -66,6 +90,7 @@ tar -xzf web-chat-db-….tar.gz -C /tmp/restore-inspect data/generated data/uplo
   "app": "web-chat",
   "backup_version": 2,
   "backup_type": "database",
+  "encryption": "age",
   "database_backend": "postgresql",
   "postgres_dump": "data/postgres/web_chat.dump",
   "postgres_dump_format": "custom",
@@ -81,6 +106,7 @@ data/postgres/web_chat.dump     # PostgreSQL (custom)
 data/db/*.sqlite                # только при backend=sqlite в .env
 data/generated/                 # опционально (backup_type=full)
 data/uploads/                   # опционально (backup_type=full)
+data/key-material/auth-secret.txt # AUTH_SECRET, внутри зашифрованного архива
 ```
 
 ## Эксплуатация

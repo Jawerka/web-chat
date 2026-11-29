@@ -202,7 +202,7 @@ async def test_upscale_images_tool_executor_mock_sd(
     def fake_upscale(**_kwargs: object) -> str:
         return "Upscaled 1 image(s)"
 
-    monkeypatch.setattr("app.integrations.tool_executor.upscale_images", fake_upscale)
+    monkeypatch.setattr("app.integrations.tools.handlers.upscale_images", fake_upscale)
     monkeypatch.setattr(
         "app.integrations.tool_executor.heavy_job_queue.run_sync",
         _run_sync_inline,

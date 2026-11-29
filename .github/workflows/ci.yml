@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y age
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            requirements-dev.txt
+            constraints-py312-linux.txt
+      - run: python -m pip install --upgrade pip
+      - run: python -m pip install -c constraints-py312-linux.txt -r requirements-dev.txt
+      - run: python -m pip install pip-audit
+      - run: python -m ruff check app tests
+      - run: python -m pytest -q
+      - run: python -m pip_audit
+
+  extension:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: extensions/booru-web-chat
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: extensions/booru-web-chat/package-lock.json
+      - run: node --test tests/js/*.test.mjs
+        working-directory: .
+      - run: npm ci --ignore-scripts
+      - run: npm audit --audit-level=low
+      - run: npm test -- --run
+      - run: npm run build

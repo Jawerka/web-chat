@@ -18,10 +18,11 @@ from app.integrations.tool_executor import ToolExecutor
 
 
 @pytest.mark.asyncio
-async def test_mcp_keeps_direct_tools_without_delegation():
+async def test_mcp_hides_tools_without_authenticated_token():
     names = {tool.name for tool in await mcp.list_tools()}
+    # FastMCP does not advertise protected tools until a valid session token is present.
+    assert not names
     assert not names.intersection({"spawn_subagent", "fetch_url"})
-    assert {"web_search", "search_conversation_documents", "generate_image_tool"} <= names
 
 
 @pytest.mark.asyncio

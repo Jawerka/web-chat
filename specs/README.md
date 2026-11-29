@@ -85,3 +85,17 @@
 - **033-maintenance-alignment** — сопровождение, выравнивание модели/зависимостей и выделение regenerate; принята и выпущена 2026-11-26; доказательства в tasks.md.
 
 - **034-image-generation-ux** — [spec](034-image-generation-ux/spec.md): активное превью вверху, очистка старого кадра, номера результатов, переход к генерации и предложение img2img; приёмка в tasks.md.
+
+- **035-project-audit-usability** — [spec](035-project-audit-usability/spec.md): ревизия2026-11-28, Anima/Qwen и выбор checkpoint, доступ к документам, лимиты загрузки, навигация настроек и фильтры галерей; выпуск/ограничения в tasks.md и docs/AUDIT-2026-11-28.md.
+
+- **036-alias-sd-sync** — [приёмка](036-alias-sd-sync/acceptance.md): восстановление URL импорта в Forge Neo, объединение каталогов без потери SD-only aliases, совместимость autocomplete и always-on раскрытия; выпущена2026-11-28.
+
+- **037-security-durability** — [спецификация](037-security-durability/spec.md): повторная ревизия authz, сетевых границ, MCP и сохранности uploads; реализация начата, live deployment ожидает доступности CT107.
+
+- **038-image-generation-correctness-ux** — спецификация и задачи SD correctness/UX; реализация локальная, pytest и live-приёмка открыты.
+
+- **039-chat-ux** — [спецификация](039-chat-ux/spec.md): переключатель режимов, Markdown, undo, доступность и мобильная навигация; реализация начата.
+
+- **040-visual-system** — [спецификация](040-visual-system/spec.md): контрастные токены, reduced motion и тема light/dark/system; реализация локальная, browser QA открыт.
+
+- **041-operations-durability** — [спецификация](041-operations-durability/spec.md): очередь, DNS, backup/restore, CI и лимиты документов; реализация начата.
