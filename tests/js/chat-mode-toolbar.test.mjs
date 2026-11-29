@@ -23,9 +23,26 @@ test('mode segments use a transparent primary outline without a card shell', () 
   assert.doesNotMatch(read('static/css/chat-composer.css'), /chat-mode-hint|chat-preset-toolbar-label/);
 });
 
-test('mobile mode toolbar starts below the fixed chat header', () => {
+test('mode selection lives beside composer and leaves no top toolbar', () => {
+  const html = read('templates/chat.html');
+  assert.ok(html.indexOf('id="chat-preset-toolbar"') > html.indexOf('id="user-input"'));
+  assert.match(html, /composer-mode-select/);
+  assert.doesNotMatch(html, /mode-accessible-select" aria-hidden="true"/);
   const css = read('static/css/chat-composer.css');
-  const mobile = css.slice(css.indexOf('@media (max-width: 768px)'));
-  const toolbar = mobile.match(/\.chat-preset-toolbar\s*\{[^}]+\}/)?.[0] || '';
-  assert.match(toolbar, /margin:\s*calc\(var\(--header-h\) \+ env\(safe-area-inset-top, 0px\) \+ 6px\)/);
+  assert.match(css, /\.composer-input-row \.mode-segments\s*\{ display: none/);
+});
+
+test('image labels are hidden and generation follows reasoning', () => {
+  const css = read('static/css/chat-messages.css');
+  assert.doesNotMatch(css, /content: '№'/);
+  assert.match(css, /> \.message-reasoning \{ order: -3/);
+  assert.match(css, /> \.message-status \{ order: -2/);
+});
+
+test('native mode options use the active theme colors', () => {
+  const css = read('static/css/chat-composer.css');
+  const options = css.match(/\.composer-input-row \.chat-preset-select option\s*\{[^}]+\}/)?.[0] || '';
+  assert.match(options, /background-color: var\(--color-surface\)/);
+  assert.match(options, /color: var\(--color-text\)/);
+  assert.match(css, /\.chat-preset-select \{ color-scheme: inherit;/);
 });

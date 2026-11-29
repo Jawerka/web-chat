@@ -117,6 +117,50 @@ test('completed frames keep the current generation slot and its preview', () => 
   assert.equal(refreshes, 1);
 });
 
+test('slot preview clears the old status preview after resume', () => {
+  const app = appContext();
+  const img = {hidden: true};
+  const status = {};
+  app.streamImagesEl = {querySelector: () => img};
+  app.streamEl = {querySelector: () => status};
+  let cleared = false;
+  app._setStatusPreview = (target, url) => { cleared = target === status && url === null; };
+  assert.equal(app._setGenerationSlotPreview('frame'), true);
+  assert.equal(img.src, 'frame');
+  assert.equal(img.hidden, false);
+  assert.equal(cleared, true);
+});
+
+test('generation preview and results share a stable square grid', () => {
+  const css = source('static/css/chat-messages.css');
+  assert.match(css, /#chat-messages \.chat-message\.assistant \.message-images\s*\{\s*display: grid/);
+  assert.match(css, /#chat-messages \.message-generation-slot \{ order: 1/);
+  assert.match(css, /\.message-images > \.message-generation-slot\s*\{[^}]*aspect-ratio: 1/);
+  assert.match(css, /:has\(\.message-generation-slot\) \.message-status-preview-wrap\s*\{\s*display: none/);
+});
+
+test('generation hides redundant details while preserving error labels', () => {
+  const css = source('static/css/chat-messages.css');
+  assert.match(css, /\.message-status\[data-stage="sd_render"\] \.message-status-detail/);
+  assert.match(css, /\.message-status \.message-status-results/);
+  assert.match(css, /\.message-generation-slot:not\(\.is-error\) \.message-generation-slot-label\s*\{\s*display: none/);
+});
+
+test('standalone status preview stays hidden even without a generation slot', () => {
+  const css = source('static/css/chat-messages.css');
+  assert.match(css, /#chat-messages \.chat-message\.assistant \.message-status-preview-wrap\s*\{\s*display: none;/);
+});
+
+test('progress updates never reparent the animated status', () => {
+  const js = source('static/js/chat.js');
+  const progress = js.slice(js.indexOf('  showProgress('), js.indexOf('  _syncGenerationResults()'));
+  assert.doesNotMatch(progress, /prepend\(status\)|appendChild\(status\)|replaceChildren|innerHTML/);
+  const css = source('static/css/chat-messages.css');
+  const stable = css.match(/#chat-messages \.chat-message\.assistant\s*\{[^}]+\}/)?.[0] || '';
+  assert.match(stable, /transition: none/);
+  assert.match(stable, /padding: var\(--space-4\)/);
+});
+
 test('preview falls back to the status when a resumed turn has no slot', () => {
   const app = appContext();
   let shown;

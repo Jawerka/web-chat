@@ -503,18 +503,7 @@ body.dark-theme .chat-message.assistant.streaming.is-busy:not(.has-content):not(
   display: none;
 }
 
-.chat-message.assistant .message-image-frame[data-image-number]::after {
-  content: '№' attr(data-image-number);
-  position: absolute;
-  bottom: 6px;
-  left: 6px;
-  padding: 2px 7px;
-  border-radius: 6px;
-  background: var(--color-surface);
-  color: var(--color-text);
-  font-size: 12px;
-  pointer-events: none;
-}
+
 
 .message-status-percent {
   flex-shrink: 0;
@@ -642,4 +631,71 @@ body.dark-theme .chat-message.assistant.streaming.is-busy:not(.has-content):not(
   border-color: color-mix(in srgb, var(--color-success) 45%, var(--color-border));
   background: color-mix(in srgb, var(--color-success) 14%, var(--color-surface));
   animation: msg-copy-pop 0.35s var(--ease);
+}
+
+/* Порядок генерации: размышления, состояние, текст и кадры. */
+.chat-message.assistant { display: flex; flex-direction: column; }
+.chat-message.assistant > .message-reasoning { order: -3; }
+.chat-message.assistant > .message-status { order: -2; }
+.chat-message.assistant > .message-bubble { order: -1; }
+
+/* Одна сетка для готовых кадров и текущего live preview. */
+#chat-messages .chat-message.assistant .message-images {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--message-image-cell)), 1fr));
+  align-items: start;
+}
+#chat-messages .chat-message.assistant .message-images > .message-image-frame,
+#chat-messages .chat-message.assistant .message-images > .message-generation-slot {
+  width: 100%; max-width: none; min-width: 0; min-height: 0;
+  aspect-ratio: 1; box-sizing: border-box;
+}
+#chat-messages .message-generation-slot { order: 1; }
+#chat-messages .chat-message.assistant .message-images:empty { display: none; }
+.message-generation-slot-label { font-size: 12px; padding: 5px 8px; }
+.chat-message.assistant:has(.message-generation-slot) .message-status-preview-wrap {
+  display: none;
+}
+.chat-message.assistant .message-status-preview-wrap {
+  width: min(100%, var(--message-image-cell));
+  max-height: var(--message-image-cell);
+  align-self: flex-start;
+}
+
+/* Прогресс виден по сетке; технические подробности SD избыточны. */
+.message-status[data-stage="sd_render"] .message-status-detail,
+.message-status[data-stage="sd_upscale"] .message-status-detail,
+.message-status .message-status-results,
+.message-generation-slot:not(.is-error) .message-generation-slot-label {
+  display: none;
+}
+
+/* Одна геометрия карточки для всех фаз, без переходов width/padding. */
+#chat-messages .chat-message.assistant {
+  width: var(--assistant-bubble-width, 90%);
+  max-width: var(--assistant-bubble-width, 90%);
+  min-width: 0;
+  box-sizing: border-box;
+  align-self: stretch;
+  margin-top: var(--space-2);
+  padding: var(--space-4) calc(var(--space-4) + var(--space-1) / 2);
+  gap: calc(var(--space-2) + var(--space-1) / 2);
+  background: var(--color-surface);
+  border-color: var(--color-border);
+  box-shadow: var(--shadow-sm);
+  transition: none;
+}
+#chat-messages .chat-message.assistant > .message-bubble:empty { display: none; }
+#chat-messages .chat-message.assistant .message-status {
+  margin: 0; padding: 0; border: 0; transition: none;
+}
+#chat-messages .chat-message.assistant .message-status.hidden { display: none; }
+#chat-messages .chat-message.assistant .message-status-pill {
+  min-height: 32px; padding: 4px 0; align-items: center;
+}
+#chat-messages .message-status-percent { min-width: 4ch; }
+
+/* Превью допускается только в общей сетке, не над строкой статуса. */
+#chat-messages .chat-message.assistant .message-status-preview-wrap {
+  display: none;
 }

@@ -1875,6 +1875,8 @@ class ChatApp {
     if (!img || !previewUrl) return false;
     img.src = previewUrl;
     img.hidden = false;
+    // После resume старое превью статуса не должно дублировать ячейку.
+    this._setStatusPreview(this.streamEl?.querySelector?.('.message-status'), null);
     return true;
   }
 
@@ -3129,7 +3131,6 @@ class ChatApp {
     const detailEl = this.streamEl.querySelector('.message-status-detail');
     const percentEl = this.streamEl.querySelector('.message-status-percent');
     if (!status || !labelEl) return;
-    this.streamEl.prepend(status);
     this._syncGenerationResults();
 
     const stage = opts.stage || '';
