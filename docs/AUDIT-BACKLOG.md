@@ -159,3 +159,7 @@ Smoke пропущен локально (Windows без POSIX Bash/age); Linux C
 для изменённых backup shell-скриптов проходит. При повторной browser-проверке
 сохранённая история чата отобразилась, но прямые запросы `/api/health` дважды
 завершились timeout.
+
+### Статус выпуска 2026-11-29
+
+Пункты backup encryption, temporary restore rehearsal, deploy/rollback и MCP firewall подтверждены; подробности и ограничения записаны в `audit-progress.md`. Пакеты 035–041 развернуты на CT107, ветка локально не отправлена. End-to-end доступ через WireGuard с рабочего компьютера и визуальная UI-приёмка не подтверждены; checkpoint в данный момент XL, работает batch 2/10, причина отличия от снимка 28.11 неизвестна. Старые plaintext backups оставлены с mode 600.
