@@ -16,9 +16,13 @@ from app.integrations.sd_tools import get_sd_session
 logger = logging.getLogger(__name__)
 
 
-def fetch_sd_progress(sd_webui_url: str | None = None) -> dict[str, Any] | None:
+def fetch_sd_progress(
+    sd_webui_url: str | None = None,
+    *,
+    include_preview: bool = True,
+) -> dict[str, Any] | None:
     """
-    Снимок прогресса SD (синхронно, для job queue / thread).
+    Снимок прогресса SD (синхронная сеть; вызывающий код использует thread worker).
 
     Returns:
         dict с percent, detail, active — или None если SD недоступен.
@@ -61,7 +65,11 @@ def fetch_sd_progress(sd_webui_url: str | None = None) -> dict[str, Any] | None:
         detail_parts.append(f"осталось ~{int(eta)} с")
 
     # На подготовке WebUI может возвращать current_image от предыдущей задачи.
-    preview = preview_data_url_from_b64(data.get("current_image")) if sampling_step > 0 else None
+    preview = (
+        preview_data_url_from_b64(data.get("current_image"))
+        if include_preview and sampling_step > 0
+        else None
+    )
 
     out: dict[str, Any] = {
         "active": True,

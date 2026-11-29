@@ -60,7 +60,7 @@ def recipe_for_profile(profile: SdBackendProfile) -> SdRecipe:
             width=width,
             height=height,
             negative_prompt=settings.sd_neo_negative_prompt,
-            clip_skip=2,
+            clip_skip=None,
         )
 
     # neo + other: shift из Neo, семплер/шаги/CFG/негатив — классика

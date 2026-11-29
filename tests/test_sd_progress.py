@@ -96,3 +96,23 @@ def test_fetch_sd_progress_does_not_show_previous_frame_at_step_zero() -> None:
     assert snap["active"] is True
     assert "preview" not in snap
     decode.assert_not_called()
+
+
+def test_fetch_sd_progress_can_skip_preview_decoding() -> None:
+    response = MagicMock()
+    response.json.return_value = {
+        "progress": 0.4,
+        "state": {"sampling_step": 4, "sampling_steps": 50, "job_count": 1},
+        "current_image": "large-current-frame",
+    }
+    session = MagicMock()
+    session.get.return_value = response
+    with (
+        patch("app.integrations.sd_progress.get_sd_session", return_value=session),
+        patch("app.integrations.sd_progress.preview_data_url_from_b64") as decode,
+    ):
+        snap = fetch_sd_progress("http://sd.test:7860", include_preview=False)
+    assert snap is not None
+    assert snap["active"] is True
+    assert "preview" not in snap
+    decode.assert_not_called()

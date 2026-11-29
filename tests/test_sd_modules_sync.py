@@ -107,3 +107,30 @@ def test_sync_skips_classic() -> None:
     session = MagicMock()
     assert sync_neo_modules_for_checkpoint(session, "http://x", profile) is False
     session.get.assert_not_called()
+
+
+def test_novafurry_am_preserves_qwen_modules() -> None:
+    options = {
+        "forge_additional_modules": [QWEN_VAE, QWEN_TE],
+        "forge_additional_modules_xl": [SDXL_VAE],
+        "forge_additional_modules_anima": [QWEN_VAE, QWEN_TE],
+    }
+    assert desired_modules_for_checkpoint(options, "NovaFurryAMV60.safetensors") is None
+    assert desired_modules_for_checkpoint(options, "novaFurryAM_v5529B.safetensors") is None
+
+
+def test_stale_profile_cannot_replace_modules_for_current_checkpoint() -> None:
+    profile = SdBackendProfile(
+        flavor="neo", version="neo 2.28", preset="other",
+        checkpoint="novaFurryXL_ilV180A.safetensors", supports_reload_checkpoint=False,
+    )
+    session = MagicMock()
+    session.get.return_value.json.return_value = {
+        "sd_model_checkpoint": "NovaFurryAMV60.safetensors",
+        "forge_additional_modules": [QWEN_VAE, QWEN_TE],
+        "forge_additional_modules_xl": [SDXL_VAE],
+    }
+    with patch("app.integrations.sd_modules_sync.invalidate_sd_backend_cache"):
+        refresh = sync_neo_modules_for_checkpoint(session, "http://sd.test", profile)
+    assert refresh is True
+    session.post.assert_not_called()

@@ -24,7 +24,7 @@ test('clearing preview invalidates an already decoding old frame', async () => {
   let finishDecode;
   const wrap = {dataset: {}, style: {removeProperty() {}}, classList: classes(), setAttribute() {}};
   const images = [0, 1].map(() => ({
-    classList: classes(), getAttribute() { return this.src; },
+    classList: classes(), setAttribute() {}, getAttribute() { return this.src; },
     removeAttribute() { this.src = undefined; },
     decode: () => new Promise(resolve => { finishDecode = resolve; }),
   }));
@@ -59,6 +59,44 @@ test('new SD tool clears previous preview and follows only if already following'
   app._scrollStuckToBottom = true;
   app.onToolStart('img2img');
   assert.equal(app._generationFollow, true);
+});
+
+test('txt2img tool start reserves the requested number of image slots', () => {
+  const app = appContext();
+  app.streamEl = {querySelector: () => ({})};
+  app.streamImagesEl = {
+    querySelector: () => null,
+    querySelectorAll: () => ({length: 0}),
+  };
+  app._setStatusPreview = () => {};
+  app._ensureStreamTarget = () => true;
+  app._refreshGenerationSlot = () => {};
+  app._setUiActivityStage = () => {};
+  app.showProgress = () => {};
+  app._scheduleScrollToBottom = () => {};
+  app.onToolStart('generate_image', {count: 4, width: 1536, height: 1024});
+  assert.equal(app._generationExpectedCount, 4);
+  assert.equal(app._generationAspectRatio, 1.5);
+});
+
+test('SD progress combines frame count and step detail and puts preview in the slot', () => {
+  const app = appContext();
+  let shown;
+  app._ensureStreamTarget = () => true;
+  app.streamEl = {offsetHeight: 100};
+  app.streamImagesEl = {
+    querySelector: () => ({}),
+    querySelectorAll: () => ({length: 1}),
+  };
+  app._generationExpectedCount = 4;
+  app._generationStartImageCount = 0;
+  app._setUiActivityStage = () => {};
+  app._setGenerationSlotPreview = () => true;
+  app.showProgress = (_label, opts) => { shown = opts; };
+  app._scheduleScrollToBottomIfStreamGrew = () => {};
+  app.onProgress({stage: 'sd_render', detail: 'шаг 5/20 · ~8 с', preview: 'data:image/webp;base64,x'});
+  assert.equal(shown.detail, 'Изображение 2 из 4 · шаг 5/20 · ~8 с');
+  assert.equal(shown.preview, null);
 });
 
 test('finished SD tool clears preview and shows continuation, not old rendering progress', () => {
