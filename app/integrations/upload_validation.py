@@ -72,18 +72,18 @@ def validate_image_bytes(data: bytes, declared_mime: str) -> None:
         )
     try:
         with Image.open(io.BytesIO(data)) as img:
-            img.load()
             w, h = img.size
+            limit = settings.max_upload_image_pixels
+            pixels = w * h
+            if pixels > limit:
+                raise UploadBytesValidationError(
+                    f"Изображение {w}×{h} ({pixels} px) превышает лимит {limit} пикселей",
+                )
+            img.load()
     except (UnidentifiedImageError, OSError) as exc:
         raise UploadBytesValidationError(
             f"Не удалось прочитать изображение: {exc}",
         ) from exc
-    pixels = w * h
-    limit = settings.max_upload_image_pixels
-    if pixels > limit:
-        raise UploadBytesValidationError(
-            f"Изображение {w}×{h} ({pixels} px) превышает лимит {limit} пикселей",
-        )
 
 
 def validate_document_bytes(data: bytes, declared_mime: str) -> None:

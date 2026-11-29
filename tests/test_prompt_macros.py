@@ -40,8 +40,8 @@ def test_expand_double_at_alias() -> None:
 
 
 @pytest.mark.asyncio
-async def test_prompt_macros_crud(client: AsyncClient) -> None:
-    created = await client.post(
+async def test_prompt_macros_crud(admin_client: AsyncClient) -> None:
+    created = await admin_client.post(
         "/api/prompt-macros",
         json={
             "category": "character",
@@ -54,28 +54,28 @@ async def test_prompt_macros_crud(client: AsyncClient) -> None:
     data = created.json()
     assert data["alias"] == "test_pony"
 
-    listed = await client.get("/api/prompt-macros")
+    listed = await admin_client.get("/api/prompt-macros")
     assert listed.status_code == 200
     assert any(m["alias"] == "test_pony" for m in listed.json())
 
     macro_id = data["id"]
-    patched = await client.patch(
+    patched = await admin_client.patch(
         f"/api/prompt-macros/{macro_id}",
         json={"body": "updated body"},
     )
     assert patched.status_code == 200
     assert patched.json()["body"] == "updated body"
 
-    deleted = await client.delete(f"/api/prompt-macros/{macro_id}")
+    deleted = await admin_client.delete(f"/api/prompt-macros/{macro_id}")
     assert deleted.status_code == 204
 
 
 @pytest.mark.asyncio
-async def test_duplicate_alias(client: AsyncClient) -> None:
+async def test_duplicate_alias(admin_client: AsyncClient) -> None:
     payload = {
         "category": PromptMacroCategory.OTHER.value,
         "alias": "dup_alias",
         "body": "one",
     }
-    assert (await client.post("/api/prompt-macros", json=payload)).status_code == 201
-    assert (await client.post("/api/prompt-macros", json=payload)).status_code == 409
+    assert (await admin_client.post("/api/prompt-macros", json=payload)).status_code == 201
+    assert (await admin_client.post("/api/prompt-macros", json=payload)).status_code == 409

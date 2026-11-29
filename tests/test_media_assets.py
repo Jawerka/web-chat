@@ -76,6 +76,64 @@ async def test_upload_image_stored_in_db(client: AsyncClient, test_conv_title: s
 
 
 @pytest.mark.asyncio
+async def test_attach_existing_media_asset_without_reupload(
+    client: AsyncClient,
+    test_conv_title: str,
+) -> None:
+    """Галерейное изображение прикрепляется ссылкой к черновику без копии BLOB."""
+    conv = await api_create_conversation(client, test_conv_title)
+    cid = uuid.UUID(conv["id"])
+
+    async with db_session.async_session_factory() as session:
+        asset = await MediaService(session).create_from_bytes(
+            _PNG,
+            "image/png",
+            original_name="generated.png",
+        )
+        await session.commit()
+        aid = asset.id
+
+    response = await client.post(
+        "/api/upload/from-asset",
+        json={"asset_id": str(aid), "conversation_id": str(cid), "draft_id": "draft-1"},
+    )
+    assert response.status_code == 200
+    attachment = response.json()["attachments"][0]
+    assert attachment["original_name"] == "generated.png"
+    assert f"/media/asset/{aid}" in attachment["preview_url"]
+
+    async with db_session.async_session_factory() as session:
+        from app.db.repositories import AttachmentRepository, MediaAssetRepository
+
+        linked = await AttachmentRepository(session).get_by_id(uuid.UUID(attachment["id"]))
+        stored_asset = await MediaAssetRepository(session).get_by_id(aid)
+        assert linked is not None and linked.media_asset_id == aid
+        assert linked.draft_id == "draft-1"
+        assert stored_asset is not None and stored_asset.data == _PNG
+
+
+@pytest.mark.asyncio
+async def test_media_asset_parameters_are_available_to_lightbox(client: AsyncClient) -> None:
+    """Параметры SD возвращаются отдельным endpoint для карточки lightbox."""
+    async with db_session.async_session_factory() as session:
+        asset = await MediaService(session).create_from_bytes(_PNG, "image/png")
+        asset.sd_prompt = "cinematic scene"
+        asset.sd_negative = "blur"
+        asset.sd_params = "Steps: 20, Sampler: Euler, CFG scale: 7, Seed: 123, Model: demo"
+        await session.commit()
+        asset_id = asset.id
+
+    response = await client.get(f"/media/asset/{asset_id}/parameters")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["prompt"] == "cinematic scene"
+    assert data["negative_prompt"] == "blur"
+    assert data["seed"] == "123"
+    assert data["steps"] == "20"
+    assert data["sampler"] == "Euler"
+
+
+@pytest.mark.asyncio
 async def test_list_messages_imports_legacy_generated_to_db(
     client: AsyncClient,
     test_conv_title: str,

@@ -120,16 +120,16 @@ async def test_patch_conversation_preset_to_img2img(
 
 
 @pytest.mark.asyncio
-async def test_set_default_preset(client: AsyncClient) -> None:
+async def test_set_default_preset(admin_client: AsyncClient) -> None:
     """POST set-default переключает is_default."""
-    presets = (await client.get("/api/presets")).json()
+    presets = (await admin_client.get("/api/presets")).json()
     image_gen = next(p for p in presets if p["slug"] == "image_gen")
 
-    response = await client.post(f"/api/presets/{image_gen['id']}/set-default")
+    response = await admin_client.post(f"/api/presets/{image_gen['id']}/set-default")
     assert response.status_code == 200
     assert response.json()["is_default"] is True
 
-    presets_after = (await client.get("/api/presets")).json()
+    presets_after = (await admin_client.get("/api/presets")).json()
     defaults = [p for p in presets_after if p["is_default"]]
     assert len(defaults) == 1
     assert defaults[0]["slug"] == "image_gen"

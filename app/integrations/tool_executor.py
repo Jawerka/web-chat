@@ -17,9 +17,11 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from concurrent.futures import Future
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import requests
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
@@ -36,11 +38,15 @@ from app.integrations.media_utils import (
 from app.integrations.runtime_config import resolve_sd_webui_url
 from app.integrations.sd_http import SdUnavailableError, sd_interrupt
 from app.integrations.sd_progress import fetch_sd_progress
-from app.integrations.sd_tools import img2img
+from app.integrations.sd_tools import generate_image, img2img
 from app.integrations.tool_definitions import tool_timeout_seconds
 from app.integrations.tool_schemas import validate_tool_arguments
 from app.services.attachment_service import AttachmentService
-from app.services.job_queue import JobCancelled, ShutdownInProgress, heavy_job_queue
+from app.services.job_queue import (
+    JobCancelled,
+    ShutdownInProgress,
+    heavy_job_queue,
+)
 from app.services.media_service import MediaService
 from app.services.turn_exceptions import TurnCancelled
 from app.services.url_utils import public_url_from_image_part
@@ -52,11 +58,18 @@ from app.services.user_progress import (
     stage_for_tool,
 )
 
+try:
+    from app.services.job_queue import QueueCapacityExceeded
+except ImportError:  # Package 041 adds queue capacity limits after this package.
+    class QueueCapacityExceeded(Exception):
+        """Compatibility fallback for releases before bounded job queues."""
+
 ProgressEmit = Callable[[dict[str, Any]], Awaitable[None]]
 ImageEmit = Callable[[list[str], list[str] | None], Awaitable[None]]
 EventEmit = Callable[[str, dict[str, Any]], Awaitable[None]]
 
 logger = logging.getLogger(__name__)
+_SD_TOOL_SEMAPHORE = asyncio.Semaphore(1)
 
 IMAGE_URL_RE = re.compile(
     r"URL:\s*(\S+)|(/media/(?:asset/[0-9a-fA-F-]{36}|generated/[^\s\)]+\.(?:png|jpg|jpeg|webp|gif)))",
@@ -84,6 +97,7 @@ class ToolExecutor:
         session: AsyncSession | None = None,
         *,
         conversation_id: uuid.UUID | None = None,
+        owner_user_id: uuid.UUID | None = None,
         sd_webui_url: str | None = None,
         source_user_message_id: uuid.UUID | None = None,
         cancel_event: asyncio.Event | None = None,
@@ -96,6 +110,7 @@ class ToolExecutor:
         """Опциональная async-сессия БД (для оркестратора с открытой транзакцией)."""
         self._session = session
         self._conversation_id = conversation_id
+        self._owner_user_id = owner_user_id
         self._sd_webui_url = sd_webui_url
         self._source_user_message_id = source_user_message_id
         self._cancel_event = cancel_event
@@ -112,9 +127,29 @@ class ToolExecutor:
 
         self._registry = build_tool_registry()
 
-    async def _with_tool_timeout(self, tool_name: str, coro: Awaitable[Any]) -> Any:
+    async def _with_tool_timeout(
+        self,
+        tool_name: str,
+        coro: Awaitable[Any],
+        *,
+        timeout_seconds: float | None = None,
+    ) -> Any:
         """Ограничить время выполнения инструмента (P4.1)."""
-        return await asyncio.wait_for(coro, timeout=tool_timeout_seconds(tool_name))
+        return await asyncio.wait_for(
+            coro,
+            timeout=timeout_seconds or tool_timeout_seconds(tool_name),
+        )
+
+    @staticmethod
+    def _sd_call_timeout(tool_name: str, arguments: dict[str, Any]) -> float:
+        """Allow one request timeout per sequential txt2img frame."""
+        base = float(tool_timeout_seconds(tool_name))
+        if tool_name != "generate_image":
+            return base
+        from app.integrations.sd_batch import clamp_txt2img_n_iter
+
+        count = clamp_txt2img_n_iter(arguments.get("count", 1))
+        return base * count + 15.0
 
     def _tool_timeout_result(self, tool_name: str) -> ToolResult:
         secs = tool_timeout_seconds(tool_name)
@@ -178,13 +213,65 @@ class ToolExecutor:
         except ValueError as exc:
             return self.invalid_tool_arguments_result(name, str(exc))
         try:
-            return await self._registry.execute(name, self, validated)
+            async with self._sd_tool_slot(name):
+                return await self._registry.execute(name, self, validated)
         except TurnCancelled:
             raise
         except JobCancelled:
             raise TurnCancelled("Генерация отменена") from None
+        except QueueCapacityExceeded as exc:
+            return ToolResult(content=str(exc), image_urls=[])
         except ValueError as exc:
             return ToolResult(content=str(exc), image_urls=[])
+
+    @asynccontextmanager
+    async def _sd_tool_slot(self, tool_name: str) -> AsyncIterator[None]:
+        """Serialize SD execution for every caller and let queued work cancel."""
+        if not is_sd_tool(tool_name):
+            yield
+            return
+
+        acquire_task = asyncio.create_task(_SD_TOOL_SEMAPHORE.acquire())
+        cancel_task = (
+            asyncio.create_task(self._cancel_event.wait())
+            if self._cancel_event is not None
+            else None
+        )
+        acquired = False
+        try:
+            if cancel_task is not None and self._emit_progress is not None:
+                await self._emit_progress(
+                    build_progress(
+                        stage_for_tool(tool_name),
+                        tool=tool_name,
+                        detail="В очереди",
+                    ),
+                )
+            if cancel_task is not None:
+                done, _pending = await asyncio.wait(
+                    {acquire_task, cancel_task},
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if acquire_task in done:
+                    acquired = bool(await acquire_task)
+                if cancel_task in done and self._cancel_event.is_set():
+                    raise TurnCancelled("Генерация отменена")
+            if not acquired:
+                await acquire_task
+                acquired = True
+            if self._cancel_event is not None and self._cancel_event.is_set():
+                raise TurnCancelled("Генерация отменена")
+            yield
+        finally:
+            for task in (acquire_task, cancel_task):
+                if task is not None and not task.done():
+                    task.cancel()
+            await asyncio.gather(
+                *(task for task in (acquire_task, cancel_task) if task is not None),
+                return_exceptions=True,
+            )
+            if acquired:
+                _SD_TOOL_SEMAPHORE.release()
 
     async def _emit_tool_progress(self, tool_name: str) -> None:
         if self._emit_progress is None:
@@ -195,6 +282,10 @@ class ToolExecutor:
 
     def _assert_attachment_scope(self, attachment: Attachment) -> None:
         """Вложение доступно только в текущей беседе (или ещё не привязано)."""
+        if self._owner_user_id is not None:
+            if self._conversation_id is None or attachment.conversation_id != self._conversation_id:
+                raise ValueError(f"Вложение {attachment.id} не принадлежит текущей беседе")
+            return
         if self._conversation_id is None:
             return
         if attachment.conversation_id is None:
@@ -210,12 +301,34 @@ class ToolExecutor:
 
     def _assert_media_asset_scope(self, asset: MediaAsset) -> None:
         """MediaAsset доступен только в текущей беседе (или без привязки)."""
+        if self._owner_user_id is not None:
+            if self._conversation_id is None or asset.conversation_id != self._conversation_id:
+                raise ValueError(f"Изображение {asset.id} не принадлежит текущей беседе")
+            if asset.owner_user_id not in (None, self._owner_user_id):
+                raise ValueError(f"Изображение {asset.id} принадлежит другому пользователю")
+            return
         if self._conversation_id is None:
             return
         if asset.conversation_id is None:
             return
         if asset.conversation_id != self._conversation_id:
             raise ValueError(f"Изображение {asset.id} принадлежит другой беседе")
+
+    async def _assert_generated_file_scope(self, filename: str) -> None:
+        """Generated-файл доступен MCP только при наличии записи владельца/беседы."""
+        if self._owner_user_id is None:
+            return
+        if self._conversation_id is None:
+            raise ValueError("Для MCP-файла требуется текущая беседа")
+        async with self._borrow_session() as session:
+            stmt = select(MediaAsset.id).where(
+                MediaAsset.original_name == filename,
+                MediaAsset.conversation_id == self._conversation_id,
+                MediaAsset.owner_user_id == self._owner_user_id,
+                MediaAsset.gallery_kind == "generation",
+            ).limit(1)
+            if (await session.execute(stmt)).scalar_one_or_none() is None:
+                raise ValueError("Файл не принадлежит текущей беседе")
 
     async def _load_init_image(
         self,
@@ -279,10 +392,23 @@ class ToolExecutor:
         upload = parse_upload_from_url(raw)
         if upload is not None:
             att_id, filename = upload
-            path = resolve_upload_file(att_id, filename)
+            if self._owner_user_id is not None:
+                async with self._borrow_session() as session:
+                    attachment = await AttachmentService(session).get_by_id(att_id)
+                    if attachment is None:
+                        raise ValueError("Вложение не найдено")
+                    self._assert_attachment_scope(attachment)
+                    if not attachment.mime_type.startswith("image/"):
+                        raise ValueError("img2img поддерживает только изображения")
+                    if Path(attachment.storage_path).name != filename:
+                        raise ValueError("Файл не совпадает с вложением")
+                    path = AttachmentService.file_path(attachment)
+            else:
+                path = resolve_upload_file(att_id, filename)
             return path.read_bytes(), filename
 
         path = resolve_trusted_generated_source(raw)
+        await self._assert_generated_file_scope(path.name)
         return path.read_bytes(), path.name
 
     async def _resolve_user_message_init(self) -> tuple[bytes, str] | None:
@@ -452,6 +578,12 @@ class ToolExecutor:
         except RuntimeError as exc:
             return ToolResult(content=str(exc), image_urls=[])
 
+    async def _generate_image(self, arguments: dict[str, Any]) -> ToolResult:
+        """Run txt2img with per-frame ingestion when this turn can stream images."""
+        if self._emit_image is not None and self._conversation_id is not None:
+            return await self._run_generate_image_streaming(arguments)
+        return await self._run_sd_image_tool(generate_image, arguments, "generate_image")
+
     async def _ingest_img2img_variant_item(
         self,
         item: dict[str, str | int | float],
@@ -487,14 +619,6 @@ class ToolExecutor:
         if url and self._emit_image is not None:
             await self._emit_image([url], [aid] if aid else None)
         return url, aid, url_map
-
-    @staticmethod
-    def _cancel_img2img_variant_futures(
-        futures: list[Future[tuple[str | None, str | None, dict[str, str]]]],
-    ) -> None:
-        for fut in futures:
-            if not fut.done():
-                fut.cancel()
 
     @staticmethod
     async def _await_img2img_variant_futures(
@@ -547,6 +671,8 @@ class ToolExecutor:
             poll_task = asyncio.create_task(
                 self._poll_sd_progress("img2img", poll_stop),
             )
+        text = ""
+        error: str | None = None
         try:
             text = await self._with_tool_timeout(
                 "img2img",
@@ -557,23 +683,17 @@ class ToolExecutor:
                 ),
             )
         except TimeoutError:
-            self._cancel_img2img_variant_futures(variant_futures)
-            return self._tool_timeout_result("img2img")
+            await self._request_sd_interrupt(self._sd_webui_url)
+            error = self._tool_timeout_result("img2img").content
         except JobCancelled:
-            self._cancel_img2img_variant_futures(variant_futures)
+            await self._await_img2img_variant_futures(variant_futures)
             raise TurnCancelled("Генерация отменена") from None
         except ShutdownInProgress:
-            self._cancel_img2img_variant_futures(variant_futures)
-            return ToolResult(
-                content="Сервер завершает работу — генерация прервана. Обновите страницу позже.",
-                image_urls=[],
-            )
+            error = "Сервер завершает работу — генерация прервана. Обновите страницу позже."
         except SdUnavailableError as exc:
-            self._cancel_img2img_variant_futures(variant_futures)
-            return ToolResult(content=str(exc), image_urls=[])
+            error = str(exc)
         except RuntimeError as exc:
-            self._cancel_img2img_variant_futures(variant_futures)
-            return ToolResult(content=str(exc), image_urls=[])
+            error = str(exc)
         finally:
             poll_stop.set()
             if poll_task is not None:
@@ -593,6 +713,8 @@ class ToolExecutor:
         )
 
         if not streamed_urls:
+            if error:
+                return ToolResult(content=error, image_urls=[])
             return await self._finalize_sd_tool_text(text, "img2img", t0)
 
         if url_map:
@@ -602,6 +724,103 @@ class ToolExecutor:
         from app.services.message_builder import canonical_stored_image_urls
 
         urls = canonical_stored_image_urls(streamed_urls, streamed_aids)
+        if error:
+            text = f"{text.rstrip()}\n\n{error}".strip()
+        return ToolResult(
+            content=text,
+            image_urls=urls,
+            image_asset_ids=streamed_aids or None,
+            url_rewrites=url_map or None,
+            images_streamed=True,
+        )
+
+    async def _run_generate_image_streaming(
+        self,
+        arguments: dict[str, Any],
+    ) -> ToolResult:
+        """Ingest and emit each txt2img frame before starting the next frame."""
+        loop = asyncio.get_running_loop()
+        variant_futures: list[Future[tuple[str | None, str | None, dict[str, str]]]] = []
+
+        def on_image_saved(item: dict[str, str | int | float]) -> None:
+            future = asyncio.run_coroutine_threadsafe(
+                self._emit_ingested_img2img_variant(item),
+                loop,
+            )
+            variant_futures.append(future)
+            try:
+                future.result(timeout=max(30.0, settings.request_timeout * 2))
+            except Exception as exc:
+                logger.warning("txt2img frame ingest failed: %s", exc)
+                raise RuntimeError("Не удалось сохранить готовое изображение в беседу") from exc
+
+        sig = inspect.signature(generate_image)
+        filtered = {
+            key: value
+            for key, value in arguments.items()
+            if key in sig.parameters and value is not None
+        }
+        if self._sd_webui_url is not None:
+            filtered["sd_webui_url"] = self._sd_webui_url
+        filtered["on_image_saved"] = on_image_saved
+        filtered["cancel_check"] = (
+            lambda: self._cancel_event is not None and self._cancel_event.is_set()
+        )
+
+        t0 = time.monotonic()
+        poll_stop = asyncio.Event()
+        poll_task: asyncio.Task[None] | None = None
+        if self._emit_progress is not None:
+            poll_task = asyncio.create_task(
+                self._poll_sd_progress("generate_image", poll_stop),
+            )
+        text = ""
+        error: str | None = None
+        try:
+            text = await self._with_tool_timeout(
+                "generate_image",
+                heavy_job_queue.run_sync(
+                    lambda: generate_image(**filtered),
+                    cancel_event=self._cancel_event,
+                    operation="generate_image",
+                ),
+                timeout_seconds=self._sd_call_timeout("generate_image", filtered),
+            )
+        except TimeoutError:
+            await self._request_sd_interrupt(self._sd_webui_url)
+            error = self._tool_timeout_result("generate_image").content
+        except JobCancelled:
+            raise TurnCancelled("Генерация отменена") from None
+        except ShutdownInProgress:
+            error = "Сервер завершает работу — генерация прервана. Обновите страницу позже."
+        except (SdUnavailableError, RuntimeError, requests.HTTPError) as exc:
+            error = str(exc)
+        finally:
+            poll_stop.set()
+            if poll_task is not None:
+                poll_task.cancel()
+                try:
+                    await poll_task
+                except asyncio.CancelledError:
+                    pass
+
+        streamed_urls, streamed_aids, url_map = await self._await_img2img_variant_futures(
+            variant_futures,
+        )
+        if not streamed_urls:
+            if error:
+                return ToolResult(content=error, image_urls=[])
+            return await self._finalize_sd_tool_text(text, "generate_image", t0)
+
+        if url_map:
+            from app.services.message_builder import rewrite_media_urls_in_text
+
+            text = rewrite_media_urls_in_text(text, url_map)
+        from app.services.message_builder import canonical_stored_image_urls
+
+        urls = canonical_stored_image_urls(streamed_urls, streamed_aids)
+        if error:
+            text = f"{text.rstrip()}\n\n{error}".strip()
         return ToolResult(
             content=text,
             image_urls=urls,
@@ -674,6 +893,13 @@ class ToolExecutor:
         tool_name: str,
     ) -> ToolResult:
         """SD-инструмент в thread pool; затем ingest в БД."""
+        if self._owner_user_id is not None and tool_name == "upscale_images":
+            file_urls = arguments.get("file_urls")
+            if not isinstance(file_urls, list) or not file_urls:
+                raise ValueError("Укажите файлы для апскейла")
+            for raw_url in file_urls:
+                path = resolve_trusted_generated_source(str(raw_url))
+                await self._assert_generated_file_scope(path.name)
         sig = inspect.signature(func)
         filtered = {k: v for k, v in arguments.items() if k in sig.parameters and v is not None}
         if self._sd_webui_url is not None:
@@ -694,8 +920,10 @@ class ToolExecutor:
                     cancel_event=self._cancel_event,
                     operation=tool_name,
                 ),
+                timeout_seconds=self._sd_call_timeout(tool_name, filtered),
             )
         except TimeoutError:
+            await self._request_sd_interrupt(self._sd_webui_url)
             return self._tool_timeout_result(tool_name)
         except JobCancelled:
             raise TurnCancelled("Генерация отменена") from None
@@ -750,16 +978,18 @@ class ToolExecutor:
             return
         await emit(build_progress(stage_for_tool(tool_name), tool=tool_name, percent=0))
         last_preview_at = 0.0
-        last_preview_step = -1
         preview_interval = settings.sd_preview_min_interval_sec
         while not stop.is_set():
             if self._cancel_event is not None and self._cancel_event.is_set():
                 await self._request_sd_interrupt(sd_url)
                 break
             try:
-                snapshot = await heavy_job_queue.run_sync(
-                    lambda: fetch_sd_progress(sd_url),
-                    operation="sd_progress_poll",
+                now = time.monotonic()
+                include_preview = now - last_preview_at >= preview_interval
+                snapshot = await asyncio.to_thread(
+                    fetch_sd_progress,
+                    sd_url,
+                    include_preview=include_preview,
                 )
             except Exception:
                 snapshot = None
@@ -767,16 +997,7 @@ class ToolExecutor:
                 payload = progress_from_sd_snapshot(tool_name, snapshot)
                 preview = payload.get("preview")
                 if preview:
-                    step = int(snapshot.get("sampling_step") or -1)
-                    now = time.monotonic()
-                    if (
-                        step != last_preview_step
-                        or now - last_preview_at >= preview_interval
-                    ):
-                        last_preview_step = step
-                        last_preview_at = now
-                    else:
-                        del payload["preview"]
+                    last_preview_at = time.monotonic()
                 await emit(payload)
             try:
                 await asyncio.wait_for(stop.wait(), timeout=0.35)

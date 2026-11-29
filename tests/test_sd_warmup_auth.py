@@ -63,13 +63,11 @@ async def auth_client(tmp_path, monkeypatch: pytest.MonkeyPatch):
 
 
 @pytest.mark.asyncio
-async def test_loopback_sd_warmup_paths_not_401(auth_client: AsyncClient) -> None:
-    """POST обоих путей прогрева с loopback без cookie — не 401."""
+async def test_loopback_sd_warmup_paths_require_admin(auth_client: AsyncClient) -> None:
+    """Loopback не обходит admin gate смены checkpoint и прогрева."""
     for path in ("/api/sd-warmup", "/api/config/sd-warmup"):
         resp = await auth_client.post(path, json={})
-        assert resp.status_code != 401, f"{path} → {resp.status_code} {resp.text}"
-        assert resp.status_code == 200
-        assert resp.json().get("ok") is True
+        assert resp.status_code in {401, 403}, f"{path} → {resp.status_code} {resp.text}"
 
 
 @pytest.mark.asyncio

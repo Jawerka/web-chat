@@ -1,7 +1,7 @@
 """
 Состояние вызовов tools в одном ходе диалога (P1.4).
 
-Детект точных дубликатов, бюджет generate_image и лимиты повторов остальных tools.
+Детект точных дубликатов, общий бюджет изображений и лимиты повторов tools.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ from app.integrations.media_utils import parse_asset_id_from_url
 
 SD_TOOL_NAMES = frozenset({"generate_image", "img2img", "upscale_images"})
 WEB_TOOL_NAMES = frozenset({"web_search"})
+IMAGE_BUDGET_TOOLS = frozenset({"generate_image", "img2img"})
 
 
 def _normalize_tool_args(name: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -65,7 +66,7 @@ class ConversationToolState:
         return self._requested_images
 
     def before_tool(self, name: str, args: dict[str, Any], *, cancel_event) -> int | None:
-        """Проверить лимиты; для generate_image вернуть зарезервированный count."""
+        """Проверить лимиты; для image generation вернуть зарезервированный count."""
         from app.services.turn_exceptions import ToolAntiLoopExceeded, TurnCancelled
         if cancel_event.is_set():
             raise TurnCancelled("Генерация отменена")
@@ -78,9 +79,13 @@ class ConversationToolState:
         self._signatures.add(sig)
 
         requested_count = granted_count = None
-        if name == "generate_image":
+        if name in IMAGE_BUDGET_TOOLS:
             try:
-                requested_count = max(1, int(args.get("count", 1)))
+                if name == "generate_image":
+                    requested_count = max(1, int(args.get("count", 1)))
+                else:
+                    strengths = args.get("denoising_strengths")
+                    requested_count = max(1, len(strengths)) if strengths else 1
             except (TypeError, ValueError):
                 requested_count = 1
             self._requested_images = max(
@@ -102,16 +107,21 @@ class ConversationToolState:
                     kind="image_budget",
                 )
             granted_count = min(requested_count, remaining)
-            if granted_count < requested_count:
+            if granted_count < requested_count and name == "generate_image":
                 self._image_budget_blocked = True
                 args["count"] = granted_count
+            elif granted_count < requested_count and name == "img2img":
+                self._image_budget_blocked = True
+                strengths = args.get("denoising_strengths")
+                if isinstance(strengths, list):
+                    args["denoising_strengths"] = strengths[:granted_count]
 
         self._counts_by_name[name] = self._counts_by_name.get(name, 0) + 1
         count = self._counts_by_name[name]
         if name in SD_TOOL_NAMES or name in WEB_TOOL_NAMES:
             max_calls = (
                 max(1, settings.max_generated_images_per_turn)
-                if name == "generate_image"
+                if name in IMAGE_BUDGET_TOOLS
                 else self._max_same
             )
             if count > max_calls:

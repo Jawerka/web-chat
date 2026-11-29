@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from app.integrations.tool_executor import ToolResult
+from app.integrations.tool_executor import ToolExecutor, ToolResult
 from app.services.agent_orchestrator import _SD_TOOL_SEMAPHORE, AgentOrchestrator
 from app.services.turn_context import TurnContext
 
@@ -20,7 +21,7 @@ async def test_sd_tools_serialized_in_one_round() -> None:
     max_sd_active = 0
     track = asyncio.Lock()
 
-    async def run_tool(name: str, _args: dict) -> ToolResult:
+    async def run_tool(name: str, _executor: ToolExecutor, _args: dict) -> ToolResult:
         nonlocal sd_active, max_sd_active
         if name != "generate_image":
             return ToolResult(content="ok", image_urls=[])
@@ -32,8 +33,8 @@ async def test_sd_tools_serialized_in_one_round() -> None:
             sd_active -= 1
         return ToolResult(content="ok", image_urls=[])
 
-    executor = MagicMock()
-    executor.run = AsyncMock(side_effect=run_tool)
+    executor = ToolExecutor()
+    executor._registry = SimpleNamespace(execute=AsyncMock(side_effect=run_tool))
 
     ctx = TurnContext(
         conversation_id=uuid.uuid4(),
@@ -71,7 +72,7 @@ async def test_sd_tools_serialized_in_one_round() -> None:
         round_idx=0,
     )
 
-    assert executor.run.await_count == 2
+    assert executor._registry.execute.await_count == 2
     assert max_sd_active == 1
 
 

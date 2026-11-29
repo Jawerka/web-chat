@@ -6,12 +6,12 @@ import asyncio
 import time
 
 import httpx
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 
 from app.config import settings
 from app.integrations.llm_client import LLMClient, LLMError
-from app.integrations.runtime_config import parse_optional_url
+from app.integrations.runtime_config import parse_optional_url, same_origin
 from app.integrations.sd_warmup import (
     fetch_sd_selected_checkpoint,
     invalidate_sd_ready_cache,
@@ -25,10 +25,26 @@ from app.public_url import (
 )
 from app.security.trusted_internal import (
     register_integration_urls,
+    replace_integration_urls,
     trusted_internal_hosts_summary,
 )
+from app.services.request_user import RequestUser, get_request_user, require_admin
 
 router = APIRouter(prefix="/config", tags=["config"])
+
+
+def _validate_override_access(
+    candidate: str | None,
+    configured: str,
+    user: RequestUser | None,
+) -> None:
+    """Не разрешать обычному аккаунту направлять интеграцию на другой хост."""
+    if candidate and not same_origin(candidate, configured):
+        if user is None or user.role != "admin":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Изменять адрес интеграции может только администратор",
+            )
 
 
 class PublicConfigOut(BaseModel):
@@ -148,7 +164,10 @@ async def get_public_config() -> PublicConfigOut:
 
 
 @router.post("/trusted-internal/sync", response_model=TrustedInternalSyncOut)
-async def sync_trusted_internal(body: TrustedInternalSyncIn) -> TrustedInternalSyncOut:
+async def sync_trusted_internal(
+    body: TrustedInternalSyncIn,
+    _admin: RequestUser = Depends(require_admin),
+) -> TrustedInternalSyncOut:
     """
     Зарегистрировать хосты LLM/SD из настроек UI (localStorage).
 
@@ -156,7 +175,7 @@ async def sync_trusted_internal(body: TrustedInternalSyncIn) -> TrustedInternalS
     """
     llm = parse_optional_url(body.llm_base_url)
     sd = parse_optional_url(body.sd_webui_url)
-    register_integration_urls(llm, sd)
+    replace_integration_urls(llm, sd)
     ti = trusted_internal_hosts_summary()
     return TrustedInternalSyncOut(
         env_hosts=ti["env_hosts"],
@@ -168,6 +187,7 @@ async def sync_trusted_internal(body: TrustedInternalSyncIn) -> TrustedInternalS
 @router.get("/llm-model", response_model=LlmModelOut)
 async def get_llm_model(
     llm_base_url: str | None = Query(None, max_length=512),
+    user: RequestUser | None = Depends(get_request_user),
 ) -> LlmModelOut:
     """
 
@@ -182,6 +202,7 @@ async def get_llm_model(
     configured = settings.llm_model or ""
 
     parsed_llm = parse_optional_url(llm_base_url)
+    _validate_override_access(parsed_llm, settings.llm_base_url, user)
     register_integration_urls(parsed_llm, None)
     client = LLMClient(base_url=parsed_llm)
 
@@ -199,6 +220,7 @@ async def get_llm_model(
 @router.get("/llm-models", response_model=LlmModelsOut)
 async def get_llm_models(
     llm_base_url: str | None = Query(None, max_length=512),
+    user: RequestUser | None = Depends(get_request_user),
 ) -> LlmModelsOut:
     """
     GET /api/config/llm-models — список моделей с указанного API.
@@ -209,6 +231,7 @@ async def get_llm_models(
     """
     configured = settings.llm_model or ""
     parsed_llm = parse_optional_url(llm_base_url)
+    _validate_override_access(parsed_llm, settings.llm_base_url, user)
     register_integration_urls(parsed_llm, None)
     client = LLMClient(base_url=parsed_llm)
 
@@ -256,9 +279,12 @@ async def _apply_sd_checkpoint(
 @router.get("/sd-models", response_model=SdModelsOut)
 async def get_sd_models(
     sd_webui_url: str | None = Query(None, max_length=512),
+    user: RequestUser | None = Depends(get_request_user),
 ) -> SdModelsOut:
     """GET /api/config/sd-models — список SD checkpoint'ов и текущий выбранный."""
-    base = (parse_optional_url(sd_webui_url) or settings.sd_webui_url).rstrip("/")
+    parsed_sd = parse_optional_url(sd_webui_url)
+    _validate_override_access(parsed_sd, settings.sd_webui_url, user)
+    base = (parsed_sd or settings.sd_webui_url).rstrip("/")
     auth = _sd_auth()
 
     async with httpx.AsyncClient(timeout=20.0) as client:
@@ -298,7 +324,10 @@ async def get_sd_models(
 
 
 @router.post("/sd-models/select")
-async def set_sd_model(body: SdModelSelectIn) -> dict:
+async def set_sd_model(
+    body: SdModelSelectIn,
+    _admin: RequestUser = Depends(require_admin),
+) -> dict:
     """
     Применить SD checkpoint на стороне WebUI.
 
@@ -350,6 +379,7 @@ async def get_sd_ready(
             "не только кэш"
         ),
     ),
+    user: RequestUser | None = Depends(get_request_user),
 ) -> SdReadyOut:
     """
     Готов ли SD checkpoint в VRAM.
@@ -357,7 +387,9 @@ async def get_sd_ready(
     /sd-models может отвечать OK при выгруженной модели.
     probe=true: classic — reload-checkpoint; Neo — без reload (достаточно selected).
     """
-    base = (parse_optional_url(sd_webui_url) or settings.sd_webui_url).rstrip("/")
+    parsed_sd = parse_optional_url(sd_webui_url)
+    _validate_override_access(parsed_sd, settings.sd_webui_url, user)
+    base = (parsed_sd or settings.sd_webui_url).rstrip("/")
     auth = _sd_auth()
     timeout = max(20.0, float(settings.request_timeout))
 
@@ -391,7 +423,10 @@ async def get_sd_ready(
 
 
 @router.post("/sd-warmup")
-async def warmup_sd(body: SdWarmupIn) -> dict:
+async def warmup_sd(
+    body: SdWarmupIn,
+    _admin: RequestUser = Depends(require_admin),
+) -> dict:
     """
     Применить checkpoint и прогреть VRAM.
 
@@ -448,7 +483,10 @@ sd_warmup_alias_router.add_api_route(
 
 
 @router.post("/llm-warmup")
-async def warmup_llm(body: LlmWarmupIn) -> dict:
+async def warmup_llm(
+    body: LlmWarmupIn,
+    _admin: RequestUser = Depends(require_admin),
+) -> dict:
     """
     Прогрев LLM: короткий запрос без tools загружает модель в память.
 

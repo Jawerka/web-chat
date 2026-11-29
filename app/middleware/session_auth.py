@@ -17,15 +17,14 @@ from app.services.auth_service import session_user_id_from_request
 
 _PUBLIC_PREFIXES = (
     "/static/",
+)
+
+_PUBLIC_EXACT = (
     "/favicon.ico",
     "/login",
     "/api/auth/login",
     "/api/auth/logout",
-)
-
-_PUBLIC_EXACT = (
     "/api/health",
-    "/api/health/logs",
     "/api/config",
 )
 
@@ -72,8 +71,18 @@ class SessionAuthMiddleware(BaseHTTPMiddleware):
         if is_trusted_internal_request(request):
             return await call_next(request)
 
-        if session_user_id_from_request(request) is not None:
-            return await call_next(request)
+        user_id = session_user_id_from_request(request)
+        if user_id is not None:
+            # Middleware also protects page routes that do not resolve a
+            # RequestUser dependency. A disabled account must not keep access
+            # merely because its signed cookie has not expired yet.
+            from app.db.repositories import UserRepository
+            from app.db.session import async_session_factory
+
+            async with async_session_factory() as session:
+                user = await UserRepository(session).get_by_id(user_id)
+            if user is not None and user.is_active:
+                return await call_next(request)
 
         if _is_loopback_sd_warmup(request):
             return await call_next(request)

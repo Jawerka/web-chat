@@ -33,7 +33,7 @@ from app.services.agent_orchestrator import (
 from app.services.conversation_access import get_accessible_conversation
 from app.services.generation_state import get_generation_state
 from app.services.message_builder import is_img2img_gen_preset_instruction_block
-from app.services.request_user import require_websocket_user
+from app.services.request_user import RequestUser, require_websocket_user
 from app.services.turn_recovery import settle_interrupted_turn
 
 logger = logging.getLogger(__name__)
@@ -439,7 +439,7 @@ def _start_background_turn(
 
 @router.websocket("/ws/events")
 async def websocket_system_events(websocket: WebSocket) -> None:
-    """Системные события: gallery_update, logs_append (P1.3)."""
+    """Системные события галереи; журналы доступны только через admin API."""
     check_api_key(websocket)
     check_ws_origin(websocket)
     subscriber_user_id = None
@@ -488,6 +488,7 @@ async def _handle_ws_message(
     websocket: WebSocket,
     conversation_id: uuid.UUID,
     data: dict[str, Any] | None,
+    request_user: RequestUser | None = None,
 ) -> bool:
     """
     Обработать одно входящее WS-сообщение.
@@ -577,7 +578,10 @@ async def _handle_ws_message(
                     "duplicate": True,
                 })
                 return True
-        integration = parse_integration_overrides(data)
+        integration = parse_integration_overrides(
+            data,
+            allow_custom_urls=bool(request_user and request_user.role == "admin"),
+        )
         hint_head = llm_text.split("\n\n", 1)[0].strip() if llm_text else ""
         has_gen_preset = bool(
             hint_head and is_img2img_gen_preset_instruction_block(hint_head)
@@ -629,7 +633,10 @@ async def _handle_ws_message(
                 _ws_error_payload(ErrorCode.VALIDATION, "Некорректный message_id"),
             )
             return True
-        integration = parse_integration_overrides(data)
+        integration = parse_integration_overrides(
+            data,
+            allow_custom_urls=bool(request_user and request_user.role == "admin"),
+        )
         regen_llm_raw = data.get("text")
         llm_text_override = (
             str(regen_llm_raw).strip() if regen_llm_raw is not None else None
@@ -740,7 +747,9 @@ async def _websocket_chat_loop_inner(
     try:
         while True:
             data = await inbox.get()
-            if not await _handle_ws_message(websocket, conversation_id, data):
+            if not await _handle_ws_message(
+                websocket, conversation_id, data, request_user=user,
+            ):
                 break
     except WebSocketDisconnect:
         pass

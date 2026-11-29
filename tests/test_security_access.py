@@ -85,10 +85,10 @@ def isolated_generated_gallery(tmp_path, monkeypatch: pytest.MonkeyPatch):
 
 @pytest.mark.asyncio
 async def test_purge_all_gallery_empty(
-    client: AsyncClient,
+    admin_client: AsyncClient,
     isolated_generated_gallery,
 ) -> None:
-    r = await client.delete("/api/gallery/all")
+    r = await admin_client.delete("/api/gallery/all")
     assert r.status_code == 200
     data = r.json()
     assert data["total"] == 0

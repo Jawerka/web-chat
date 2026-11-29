@@ -59,6 +59,24 @@ async def test_protected_api_without_session(
 
 
 @pytest.mark.asyncio
+async def test_login_throttle_remains_enabled_when_general_rate_limit_is_off(
+    client: AsyncClient,
+    auth_settings: None,
+) -> None:
+    for _ in range(5):
+        response = await client.post(
+            "/api/auth/login",
+            json={"login": "missing", "password": "incorrect"},
+        )
+        assert response.status_code == 401
+    limited = await client.post(
+        "/api/auth/login",
+        json={"login": "missing", "password": "incorrect"},
+    )
+    assert limited.status_code == 429
+
+
+@pytest.mark.asyncio
 async def test_bootstrap_admin_assigns_conversations(
     client: AsyncClient,
     auth_settings: None,

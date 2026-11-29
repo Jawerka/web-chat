@@ -71,7 +71,7 @@ async def test_delete_gallery_asset(client: AsyncClient) -> None:
 
 @pytest.mark.asyncio
 async def test_delete_gallery_disk(
-    client: AsyncClient,
+    admin_client: AsyncClient,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -87,6 +87,6 @@ async def test_delete_gallery_disk(
     monkeypatch.setattr(gallery_service, "GENERATED_ROOT", gen)
     monkeypatch.setattr(gallery_service, "GENERATED_THUMB_ROOT", thumbs)
 
-    r = await client.delete("/api/gallery/disk/gone.png")
+    r = await admin_client.delete("/api/gallery/disk/gone.png")
     assert r.status_code == 204
     assert not (gen / "gone.png").exists()

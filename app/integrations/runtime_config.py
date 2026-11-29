@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit
 
 from app.config import settings
 from app.services.prompt_macro_service import parse_macro_context_mode
@@ -44,12 +45,43 @@ def parse_optional_url(raw: Any) -> str | None:
     text = str(raw).strip()
     if not text or len(text) > _MAX_URL_LEN:
         return None
-    if not text.startswith(("http://", "https://")):
+    try:
+        parsed = urlsplit(text)
+        port = parsed.port
+    except ValueError:
+        return None
+    if (
+        parsed.scheme.lower() not in {"http", "https"}
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or (port is not None and not 1 <= port <= 65535)
+    ):
         return None
     return text.rstrip("/")
 
 
-def parse_integration_overrides(data: dict[str, Any]) -> IntegrationOverrides:
+def same_origin(candidate: str | None, configured: str) -> bool:
+    if not candidate:
+        return True
+    left = urlsplit(candidate)
+    right = urlsplit(configured)
+    return (
+        left.scheme.lower(),
+        left.hostname.lower() if left.hostname else None,
+        left.port,
+    ) == (
+        right.scheme.lower(),
+        right.hostname.lower() if right.hostname else None,
+        right.port,
+    )
+
+
+def parse_integration_overrides(
+    data: dict[str, Any],
+    *,
+    allow_custom_urls: bool = False,
+) -> IntegrationOverrides:
     """Собрать переопределения из тела WS-сообщения."""
     from app.security.trusted_internal import register_integration_urls
 
@@ -67,6 +99,11 @@ def parse_integration_overrides(data: dict[str, Any]) -> IntegrationOverrides:
         wd_tagger = raw_wd is True or raw_wd in (1, "1", "true", "True")
     llm_base_url = parse_optional_url(data.get("llm_base_url"))
     sd_webui_url = parse_optional_url(data.get("sd_webui_url"))
+    if not allow_custom_urls:
+        if not same_origin(llm_base_url, settings.llm_base_url):
+            llm_base_url = None
+        if not same_origin(sd_webui_url, settings.sd_webui_url):
+            sd_webui_url = None
     register_integration_urls(llm_base_url, sd_webui_url)
     return IntegrationOverrides(
         llm_model=llm_model,

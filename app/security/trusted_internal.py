@@ -10,7 +10,6 @@ from __future__ import annotations
 import logging
 import socket
 import time
-from functools import lru_cache
 from ipaddress import ip_address, ip_network
 from threading import Lock
 from typing import TYPE_CHECKING
@@ -25,6 +24,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _CACHE_TTL_SEC = 30.0
+_DNS_CACHE_MAX_ENTRIES = 128
 
 # Пути, доступные внутренним сервисам без сессии (узкий machine-to-machine контур).
 _TRUSTED_PATH_PREFIXES = (
@@ -37,7 +37,9 @@ _TRUSTED_PATH_EXACT = frozenset({
 })
 
 _lock = Lock()
+_dns_lock = Lock()
 _dynamic_hosts: set[str] = set()
+_dns_cache: dict[str, tuple[float, frozenset[str]]] = {}
 _cache_at: float = 0.0
 _cache_ips: frozenset[str] = frozenset()
 
@@ -57,7 +59,6 @@ def host_from_url(url: str | None) -> str | None:
     return host or None
 
 
-@lru_cache(maxsize=128)
 def resolve_host_to_ips(host: str) -> frozenset[str]:
     """IP-адреса хоста (литерал или DNS)."""
     h = host.strip().lower()
@@ -67,14 +68,38 @@ def resolve_host_to_ips(host: str) -> frozenset[str]:
         return frozenset({str(ip_address(h))})
     except ValueError:
         pass
+    now = time.monotonic()
+    with _dns_lock:
+        cached = _dns_cache.get(h)
+        if cached and now < cached[0]:
+            return cached[1]
     ips: set[str] = set()
     try:
         for res in socket.getaddrinfo(h, None, type=socket.SOCK_STREAM):
             ips.add(str(ip_address(res[4][0])))
     except OSError as exc:
         logger.debug("trusted_internal: не удалось резолвить %s: %s", h, exc)
-        return frozenset()
-    return frozenset(ips)
+    result = frozenset(ips)
+    ttl = max(0, int(settings.trusted_internal_dns_ttl_sec))
+    with _dns_lock:
+        if len(_dns_cache) >= _DNS_CACHE_MAX_ENTRIES and h not in _dns_cache:
+            now = time.monotonic()
+            expired = [
+                key for key, (expires, _) in _dns_cache.items() if expires <= now
+            ]
+            for key in expired:
+                _dns_cache.pop(key, None)
+            if len(_dns_cache) >= _DNS_CACHE_MAX_ENTRIES:
+                oldest = min(_dns_cache, key=lambda key: _dns_cache[key][0])
+                _dns_cache.pop(oldest, None)
+        _dns_cache[h] = (time.monotonic() + ttl, result)
+    return result
+
+
+def invalidate_dns_cache() -> None:
+    """Сбросить DNS-кэш после обновления сетевых настроек."""
+    with _dns_lock:
+        _dns_cache.clear()
 
 
 def normalize_client_ip(ip: str | None) -> str | None:
@@ -147,8 +172,12 @@ def get_trusted_internal_ips() -> frozenset[str]:
     """Актуальный набор доверенных IP."""
     global _cache_at, _cache_ips
     now = time.monotonic()
+    cache_ttl = min(
+        _CACHE_TTL_SEC,
+        max(0, int(settings.trusted_internal_dns_ttl_sec)),
+    )
     with _lock:
-        if _cache_ips and now - _cache_at < _CACHE_TTL_SEC:
+        if _cache_ips and now - _cache_at < cache_ttl:
             return _cache_ips
     return _rebuild_cache()
 
@@ -156,6 +185,7 @@ def get_trusted_internal_ips() -> frozenset[str]:
 def refresh_trusted_internal_from_settings() -> frozenset[str]:
     """Пересобрать доверенные IP из .env (старт приложения)."""
     invalidate_trusted_internal_cache()
+    invalidate_dns_cache()
     ips = _rebuild_cache()
     if ips:
         logger.info(
@@ -224,6 +254,37 @@ def register_integration_urls(
             "trusted_internal: зарегистрированы хосты из UI %s",
             ", ".join(hosts),
             extra={"event": "trusted_internal_register", "hosts": hosts},
+        )
+
+
+def replace_integration_urls(
+    llm_base_url: str | None,
+    sd_webui_url: str | None,
+) -> None:
+    """Полностью заменить сохранённый набор UI-хостов интеграций."""
+    hosts: set[str] = set()
+    for url in (llm_base_url, sd_webui_url):
+        host = host_from_url(url)
+        if not host:
+            continue
+        if integration_host_may_register(host):
+            hosts.add(host)
+        else:
+            logger.warning(
+                "trusted_internal: пропуск хоста %s (auth_enabled, вне allowlist)",
+                host,
+                extra={"event": "trusted_internal_skip", "host": host},
+            )
+    with _lock:
+        changed = hosts != _dynamic_hosts
+        _dynamic_hosts.clear()
+        _dynamic_hosts.update(hosts)
+    if changed:
+        invalidate_trusted_internal_cache()
+        logger.info(
+            "trusted_internal: UI-хосты заменены на %s",
+            ", ".join(sorted(hosts)) or "(пусто)",
+            extra={"event": "trusted_internal_replace", "hosts": sorted(hosts)},
         )
 
 

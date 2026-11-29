@@ -7,6 +7,7 @@ import pytest
 
 from app.config import settings
 from app.db import session as db_session
+from app.db.models import UserRole
 from app.db.repositories import UserRepository
 from app.security.passwords import LEGACY_HEADER_PASSWORD_HASH
 from app.security.session_tokens import create_session_token
@@ -23,6 +24,7 @@ async def test_health_logs_auth_preserves_public_health(client, monkeypatch, cre
             login="audit-reader",
             display_name="audit-reader",
             password_hash=LEGACY_HEADER_PASSWORD_HASH,
+            role=UserRole.ADMIN if credential == "valid" else UserRole.USER,
         )
         user.is_active = credential != "inactive"
         await session.commit()
@@ -51,10 +53,13 @@ async def test_health_logs_auth_preserves_public_health(client, monkeypatch, cre
     )
 
     response = await client.get("/api/health/logs", headers=headers)
-    if credential in ["valid", "disabled"]:
+    if credential == "valid":
         assert response.status_code == 200
         assert response.json() == {"lines": ["audit-private-log"]}
         collect.assert_called_once()
+    elif credential == "disabled":
+        assert response.status_code == 503
+        collect.assert_not_called()
     else:
         assert response.status_code == 401
         assert "audit-private-log" not in response.text

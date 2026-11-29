@@ -44,13 +44,17 @@ def test_duplicate_args_raises() -> None:
         state.before_tool("img2img", args, cancel_event=asyncio.Event())
 
 
-def test_max_same_sd_tool_raises() -> None:
+def test_img2img_calls_are_limited_by_image_budget(monkeypatch) -> None:
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "max_generated_images_per_turn", 3)
+    monkeypatch.setattr(settings, "sd_txt2img_max_n_iter", 3)
     state = ConversationToolState(max_same_tool_per_turn=3)
     ev = asyncio.Event()
     state.before_tool("img2img", {"n": 1}, cancel_event=ev)
     state.before_tool("img2img", {"n": 2}, cancel_event=ev)
     state.before_tool("img2img", {"n": 3}, cancel_event=ev)
-    with pytest.raises(ToolAntiLoopExceeded, match="Слишком много вызовов img2img"):
+    with pytest.raises(ToolAntiLoopExceeded, match="Исчерпан лимит 3 изображений"):
         state.before_tool("img2img", {"n": 4}, cancel_event=ev)
 
 
@@ -106,6 +110,32 @@ def test_generate_image_count_is_clamped_to_remaining_budget(
     second = {"prompt": "second", "count": 10}
     assert state.before_tool("generate_image", second, cancel_event=asyncio.Event()) == 7
     assert second["count"] == 7
+
+
+def test_img2img_variants_share_the_generate_image_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "max_generated_images_per_turn", 5)
+    monkeypatch.setattr(settings, "sd_txt2img_max_n_iter", 50)
+    state = ConversationToolState()
+    generated = {"prompt": "first", "count": 3}
+    assert state.before_tool("generate_image", generated, cancel_event=asyncio.Event()) == 3
+    state.settle_generate_image(3, 3)
+
+    edit = {
+        "prompt": "variations",
+        "denoising_strengths": [0.2, 0.3, 0.4, 0.5],
+    }
+    assert state.before_tool("img2img", edit, cancel_event=asyncio.Event()) == 2
+    assert edit["denoising_strengths"] == [0.2, 0.3]
+    state.settle_generate_image(2, 2)
+    assert state.generated_image_count == 5
+    assert state.image_budget_note() == (
+        "Готово 5 из 7. Достигнут лимит 5 изображений за ход; "
+        "оставшиеся изображения не запускались."
+    )
 
 
 def test_generate_image_calls_share_ten_image_budget(monkeypatch: pytest.MonkeyPatch) -> None:

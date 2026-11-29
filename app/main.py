@@ -12,8 +12,8 @@ import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
-from fastapi.responses import Response
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from app.api.gallery import router as gallery_router
@@ -40,6 +40,12 @@ from app.services.retention_task import start_retention_background
 from app.services.shutdown_service import graceful_shutdown
 
 _ROOT = Path(__file__).resolve().parents[1]
+
+try:
+    from app.services.job_queue import QueueCapacityExceeded
+except ImportError:  # Package 041 adds queue capacity limits after this package.
+    class QueueCapacityExceeded(Exception):
+        """Compatibility fallback for releases before bounded job queues."""
 
 setup_logging()
 logger = logging.getLogger(__name__)
@@ -104,6 +110,14 @@ def create_app() -> FastAPI:
     app.add_middleware(PublicBaseUrlMiddleware)
     app.add_middleware(SessionAuthMiddleware)
     app.add_middleware(AccessControlMiddleware)
+
+    @app.exception_handler(QueueCapacityExceeded)
+    async def queue_capacity_exceeded(
+        _request: Request,
+        exc: QueueCapacityExceeded,
+    ) -> JSONResponse:
+        return JSONResponse(status_code=503, content={"detail": str(exc)})
+
     app.include_router(pages_router)
     app.include_router(gallery_router)
     app.include_router(gallery_uploads_router)

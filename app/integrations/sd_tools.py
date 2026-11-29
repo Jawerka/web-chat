@@ -8,14 +8,17 @@ from __future__ import annotations
 
 import base64
 import io
+import json
 import logging
 import time
+import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, TypeAlias
 
 import requests
 from fastmcp import FastMCP
+from fastmcp.server.auth import require_scopes
 
 from app.config import settings
 from app.integrations.img2img_service import (
@@ -58,6 +61,8 @@ logger = logging.getLogger(__name__)
 
 # Вызывается из потока SD после сохранения каждого варианта на диск (см. ToolExecutor).
 Img2ImgVariantCallback: TypeAlias = Callable[[dict[str, str | int | float]], None]
+GeneratedImageCallback: TypeAlias = Callable[[dict[str, str | int | float]], None]
+CancelCheck: TypeAlias = Callable[[], bool]
 
 _session: requests.Session | None = None
 
@@ -89,6 +94,8 @@ def generate_image(
     description: str = "",
     count: int = 1,
     sd_webui_url: str | None = None,
+    on_image_saved: GeneratedImageCallback | None = None,
+    cancel_check: CancelCheck | None = None,
 ) -> str:
     """
     Сгенерировать изображение через SD WebUI (txt2img).
@@ -142,7 +149,7 @@ def generate_image(
     current_seed = pick_seed(seed)
     n_iter = clamp_txt2img_n_iter(count)
 
-    payload: dict[str, object] = {
+    base_payload: dict[str, object] = {
         "prompt": prompt,
         "negative_prompt": recipe.negative_prompt,
         "steps": recipe.steps,
@@ -152,101 +159,116 @@ def generate_image(
         "sampler_name": recipe.sampler_name,
         "scheduler": recipe.scheduler,
         "seed": current_seed,
-        "n_iter": n_iter,
+        "n_iter": 1,
         "batch_size": SD_BATCH_SIZE,
         "tiling": tiling,
         "restore_faces": restore_faces,
     }
     if recipe.shift is not None:
-        payload["distilled_cfg_scale"] = recipe.shift
+        base_payload["distilled_cfg_scale"] = recipe.shift
     if recipe.clip_skip:
-        payload["override_settings"] = {
+        base_payload["override_settings"] = {
             "CLIP_stop_at_last_layers": recipe.clip_skip,
         }
 
     url = f"{sd_base}/sdapi/v1/txt2img"
-    try:
-        resp = sd_post_json(
-            session,
-            url,
-            payload,
-            timeout=settings.request_timeout,
-            operation="txt2img",
-        )
-    except SdUnavailableError:
-        elapsed = time.monotonic() - t0
-        invalidate_sd_backend_cache(sd_base)
-        logger.error("SD txt2img недоступен за %.1fs (url=%s)", elapsed, url)
-        raise
-    except requests.HTTPError as exc:
-        elapsed = time.monotonic() - t0
-        invalidate_sd_backend_cache(sd_base)
-        invalidate_sd_ready_cache(sd_base)
-        logger.error(
-            "SD txt2img HTTP ошибка за %.1fs: %s (url=%s)",
-            elapsed,
-            exc,
-            url,
-        )
-        raise RuntimeError(f"SD txt2img: {sd_error_message(exc)}") from exc
-    except requests.RequestException as exc:
-        elapsed = time.monotonic() - t0
-        invalidate_sd_backend_cache(sd_base)
-        invalidate_sd_ready_cache(sd_base)
-        logger.error(
-            "SD txt2img ошибка за %.1fs: %s (url=%s)",
-            elapsed,
-            exc,
-            url,
-        )
-        raise RuntimeError(
-            f"SD txt2img: {sd_error_message(exc)}. "
-            "Попробуйте «Загрузить модели» или перезапустите SD WebUI.",
-        ) from exc
-    data = resp.json()
-
-    images_b64 = data.get("images", [])
-    if not images_b64:
-        logger.error(
-            "SD txt2img: пустой images за %.1fs, keys=%s",
-            time.monotonic() - t0,
-            list(data.keys()),
-        )
-        return f"Готово 0 из {n_iter}, остальные не удалось создать: WebUI не вернул изображений."
-    logger.info(
-        "SD txt2img OK: %d изображений за %.1fs",
-        len(images_b64),
-        time.monotonic() - t0,
-    )
-
-    png_info_text = ""
-    try:
-        info_resp = session.post(
-            f"{sd_base}/sdapi/v1/png-info",
-            json={"image": f"data:image/png;base64,{images_b64[0]}"},
-            timeout=settings.request_timeout,
-        )
-        info_resp.raise_for_status()
-        png_info_text = info_resp.json().get("info", "")
-    except requests.RequestException as exc:
-        logger.warning("png-info недоступен: %s", exc)
-
     results: list[dict[str, str | int]] = []
-    for img_b64 in images_b64:
-        filename, _thumb = save_sd_generated_image(
-            img_b64,
-            parameters_text=png_info_text,
-            seed=current_seed,
-            description=description,
-        )
+    for frame_no in range(n_iter):
+        if cancel_check is not None and cancel_check():
+            break
+        payload = {**base_payload, "seed": (current_seed + frame_no) % (2**32)}
+        try:
+            resp = sd_post_json(
+                session,
+                url,
+                payload,
+                timeout=settings.request_timeout,
+                operation="txt2img",
+            )
+        except SdUnavailableError:
+            elapsed = time.monotonic() - t0
+            invalidate_sd_backend_cache(sd_base)
+            logger.error("SD txt2img недоступен за %.1fs (url=%s)", elapsed, url)
+            raise
+        except requests.HTTPError as exc:
+            elapsed = time.monotonic() - t0
+            invalidate_sd_backend_cache(sd_base)
+            invalidate_sd_ready_cache(sd_base)
+            logger.error(
+                "SD txt2img HTTP ошибка за %.1fs: %s (url=%s)", elapsed, exc, url,
+            )
+            raise RuntimeError(f"SD txt2img: {sd_error_message(exc)}") from exc
+        except requests.RequestException as exc:
+            elapsed = time.monotonic() - t0
+            invalidate_sd_backend_cache(sd_base)
+            invalidate_sd_ready_cache(sd_base)
+            logger.error(
+                "SD txt2img ошибка за %.1fs: %s (url=%s)", elapsed, exc, url,
+            )
+            raise RuntimeError(
+                f"SD txt2img: {sd_error_message(exc)}. "
+                "Попробуйте «Загрузить модели» или перезапустите SD WebUI.",
+            ) from exc
 
-        results.append(
-            {
+        data = resp.json()
+        images_b64 = data.get("images") or []
+        if not images_b64:
+            if not results:
+                raise RuntimeError("SD txt2img: WebUI не вернул изображений.")
+            logger.warning("SD txt2img вернул пустой кадр %d/%d", frame_no + 1, n_iter)
+            break
+
+        response_info: dict[str, object] = {}
+        try:
+            raw_info = data.get("info")
+            response_info = json.loads(raw_info) if isinstance(raw_info, str) else (
+                raw_info if isinstance(raw_info, dict) else {}
+            )
+        except (json.JSONDecodeError, TypeError):
+            response_info = {}
+        frame_seeds = response_info.get("all_seeds")
+        infotexts = response_info.get("infotexts")
+
+        for image_no, img_b64 in enumerate(images_b64):
+            actual_seed: int = (current_seed + frame_no + image_no) % (2**32)
+            if isinstance(frame_seeds, list) and image_no < len(frame_seeds):
+                try:
+                    actual_seed = int(frame_seeds[image_no])
+                except (TypeError, ValueError):
+                    pass
+            png_info_text = ""
+            if isinstance(infotexts, list) and image_no < len(infotexts):
+                png_info_text = str(infotexts[image_no] or "")
+            if not png_info_text:
+                try:
+                    info_resp = session.post(
+                        f"{sd_base}/sdapi/v1/png-info",
+                        json={"image": f"data:image/png;base64,{img_b64}"},
+                        timeout=settings.request_timeout,
+                    )
+                    info_resp.raise_for_status()
+                    png_info_text = str(info_resp.json().get("info") or "")
+                except requests.RequestException as exc:
+                    logger.warning("png-info недоступен для кадра %d: %s", frame_no + 1, exc)
+
+            filename, _thumb = save_sd_generated_image(
+                img_b64,
+                parameters_text=png_info_text,
+                seed=actual_seed,
+                description=description,
+            )
+            item: dict[str, str | int] = {
                 "filename": filename,
                 "url": generated_media_url(filename, absolute=True, for_llm=True),
-                "seed": current_seed,
+                "seed": actual_seed,
+                "parameters_text": png_info_text,
             }
-        )
+            results.append(item)
+            if on_image_saved is not None:
+                on_image_saved(item)
+
+        if cancel_check is not None and cancel_check():
+            break
 
     lines = [
         (
@@ -260,10 +282,10 @@ def generate_image(
     for i, item in enumerate(results, 1):
         lines.append(f"Изображение {i} (seed {item['seed']}):")
         lines.append(f"  URL: {item['url']}")
+        parameters_text = str(item.get("parameters_text") or "")
+        if parameters_text:
+            lines.append(f"  Параметры: {parameters_text}")
         lines.append("")
-
-    if png_info_text:
-        lines.extend(["--- Параметры генерации ---", png_info_text])
 
     logger.info(
         "generate_image готово: %d файлов, total %.1fs",
@@ -325,6 +347,8 @@ def _save_img2img_outputs(
 def _detect_sd_profile(sd_base: str) -> SdBackendProfile:
     """Профиль WebUI; при сбое детекта — classic (как txt2img)."""
     try:
+        # Пользователь мог сменить checkpoint непосредственно в WebUI после health.
+        invalidate_sd_backend_cache(sd_base)
         return detect_sd_backend(sd_base)
     except Exception as exc:
         logger.warning("SD backend detect failed, classic recipe: %s", exc)
@@ -545,6 +569,7 @@ def img2img(
 
     t0 = time.monotonic()
     all_results: list[dict[str, str | int | float]] = []
+    batch_seed = pick_seed(seed)
     last_meta = ""
     for ds in strengths:
         if cancel_check is not None and cancel_check():
@@ -556,7 +581,7 @@ def img2img(
                 recipe=recipe,
                 out_w=out_w,
                 out_h=out_h,
-                seed=seed,
+                seed=batch_seed,
                 denoising_strength=ds,
                 restore_faces=restore_faces,
                 tiling=tiling,
@@ -732,14 +757,28 @@ def gallery_limit_cap(limit: int = 20) -> int:
     return max(1, min(100, int(limit)))
 
 
-async def get_gallery_async(limit: int = 20) -> str:
+async def get_gallery_async(
+    limit: int = 20,
+    *,
+    owner_user_id: uuid.UUID | None = None,
+) -> str:
     """Список изображений на текущем event loop (чат / MCP async path)."""
     from app.db.session import async_session_factory
     from app.services.gallery_service import list_gallery_images
+    from app.services.request_user import RequestUser
 
     cap = gallery_limit_cap(limit)
+    request_user = (
+        RequestUser(id=owner_user_id, slug="mcp", display_name="MCP")
+        if owner_user_id is not None
+        else None
+    )
     async with async_session_factory() as session:
-        items = await list_gallery_images(session, limit=cap)
+        items = await list_gallery_images(session, limit=cap, request_user=request_user)
+    if owner_user_id is not None:
+        # Local generated files have no durable owner metadata and must not be
+        # exposed through an authenticated user's MCP gallery.
+        items = [item for item in items if item.source == "db"]
     return format_gallery_list(items)
 
 
@@ -769,10 +808,23 @@ def register_sd_tools(mcp: FastMCP) -> None:
     from app.integrations.mcp_loop import run_on_main_loop
     from app.integrations.tool_executor import ToolExecutor
 
-    async def _execute(name: str, arguments: dict[str, object]) -> str:
+    async def _execute(
+        name: str,
+        arguments: dict[str, object],
+        conversation_id: str,
+    ) -> str:
+        from app.integrations.mcp_auth import authorize_mcp_conversation, current_mcp_user_id
+
+        owner_user_id = current_mcp_user_id()
+        conversation_uuid = await authorize_mcp_conversation(conversation_id, owner_user_id)
+
         async def _run() -> str:
             cancel_event = asyncio.Event()
-            executor = ToolExecutor(cancel_event=cancel_event)
+            executor = ToolExecutor(
+                conversation_id=conversation_uuid,
+                owner_user_id=owner_user_id,
+                cancel_event=cancel_event,
+            )
             try:
                 result = await executor.run(name, arguments)
             except asyncio.CancelledError:
@@ -782,9 +834,10 @@ def register_sd_tools(mcp: FastMCP) -> None:
 
         return await run_on_main_loop(_run())
 
-    @mcp.tool()
+    @mcp.tool(auth=require_scopes("sd:run", "conversation:write"))
     async def generate_image_tool(
         prompt: str,
+        conversation_id: str,
         negative_prompt: str | None = None,
         steps: int | None = None,
         width: int = 1024,
@@ -806,12 +859,13 @@ def register_sd_tools(mcp: FastMCP) -> None:
             "sampler_name": sampler_name, "scheduler": scheduler, "shift": shift,
             "seed": seed, "restore_faces": restore_faces, "tiling": tiling,
             "description": description, "count": count,
-        })
+        }, conversation_id)
 
-    @mcp.tool()
+    @mcp.tool(auth=require_scopes("sd:run", "conversation:write"))
     async def img2img_tool(
         prompt: str,
         init_image_url: str,
+        conversation_id: str,
         negative_prompt: str | None = None,
         steps: int | None = None,
         width: int = 0,
@@ -835,11 +889,12 @@ def register_sd_tools(mcp: FastMCP) -> None:
             "scheduler": scheduler, "shift": shift, "seed": seed,
             "denoising_strength": denoising_strength, "restore_faces": restore_faces,
             "tiling": tiling, "resize_mode": resize_mode, "description": description,
-        })
+        }, conversation_id)
 
-    @mcp.tool()
+    @mcp.tool(auth=require_scopes("sd:run", "conversation:write"))
     async def upscale_images_tool(
         file_urls: list[str],
+        conversation_id: str,
         resize_mode: int = 0,
         upscaling_resize: int = 2,
         upscaling_resize_w: int = 512,
@@ -854,9 +909,9 @@ def register_sd_tools(mcp: FastMCP) -> None:
             "upscaling_resize_w": upscaling_resize_w,
             "upscaling_resize_h": upscaling_resize_h,
             "upscaler_1": upscaler_1, "upscaler_2": upscaler_2,
-        })
+        }, conversation_id)
 
-    @mcp.tool()
-    async def get_gallery_tool(limit: int = 20) -> str:
+    @mcp.tool(auth=require_scopes("conversation:read"))
+    async def get_gallery_tool(conversation_id: str, limit: int = 20) -> str:
         """List recent generated images on the application async lifecycle."""
-        return await _execute("get_gallery", {"limit": int(limit)})
+        return await _execute("get_gallery", {"limit": int(limit)}, conversation_id)

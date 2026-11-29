@@ -146,6 +146,9 @@ class ConnectionManager:
         target_user_id: uuid.UUID | None = None,
     ) -> None:
         """Отправить JSON подписчикам /ws/events (опционально только владельцу)."""
+        # Logs may contain private message content; there is no WS log channel.
+        if payload.get("type") == "logs_append":
+            return
         if not self._system_websockets:
             return
         dead: list[WebSocket] = []

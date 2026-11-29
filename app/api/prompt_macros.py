@@ -27,6 +27,7 @@ from app.services.macro_search_service import (
     search_macros,
 )
 from app.services.prompt_macro_service import CATEGORY_LABELS, validate_alias
+from app.services.request_user import RequestUser, require_admin
 
 router = APIRouter(prefix="/prompt-macros", tags=["prompt-macros"])
 
@@ -80,6 +81,7 @@ async def search_macro_catalog(
 @router.post("/reindex-embeddings", response_model=PromptMacroReindexOut)
 async def reindex_macro_embeddings(
     db: AsyncSession = Depends(get_db),
+    _admin: RequestUser = Depends(require_admin),
 ) -> PromptMacroReindexOut:
     """Offline: пересчитать embeddings для всех макросов (не в hot path WS)."""
     stats = await reindex_all_macro_embeddings(db)
@@ -100,6 +102,7 @@ async def list_macros(
 async def create_macro(
     body: PromptMacroCreate,
     db: AsyncSession = Depends(get_db),
+    _admin: RequestUser = Depends(require_admin),
 ) -> PromptMacroOut:
     try:
         alias = validate_alias(body.alias)
@@ -134,6 +137,7 @@ async def update_macro(
     macro_id: uuid.UUID,
     body: PromptMacroUpdate,
     db: AsyncSession = Depends(get_db),
+    _admin: RequestUser = Depends(require_admin),
 ) -> PromptMacroOut:
     repo = PromptMacroRepository(db)
     macro = await repo.get_by_id(macro_id)
@@ -179,6 +183,7 @@ async def update_macro(
 async def delete_macro(
     macro_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
+    _admin: RequestUser = Depends(require_admin),
 ) -> None:
     repo = PromptMacroRepository(db)
     macro = await repo.get_by_id(macro_id)

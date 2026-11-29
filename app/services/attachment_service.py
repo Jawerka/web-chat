@@ -134,7 +134,7 @@ class AttachmentService:
         mime = self.normalize_mime(original_name, file.content_type)
         self.validate_mime(mime)
 
-        content = await file.read()
+        content = await file.read(self.max_bytes() + 1)
         size = len(content)
         if size > self.max_bytes():
             raise UploadValidationError(
@@ -239,6 +239,7 @@ class AttachmentService:
         asset: MediaAsset,
         conversation_id: uuid.UUID,
         original_name: str | None = None,
+        draft_id: str | None = None,
     ) -> Attachment:
         """
         Создать вложение-ссылку на существующий MediaAsset (без копирования BLOB).
@@ -266,6 +267,7 @@ class AttachmentService:
             storage_path="",
             conversation_id=conversation_id,
             media_asset_id=asset.id,
+            draft_id=draft_id,
         )
 
     @staticmethod

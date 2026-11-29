@@ -178,9 +178,13 @@ def test_websocket_retry_returns_existing_ack_without_scheduling(
                 "client_message_id": str(client_id),
             })
             ack = ws.receive_json()
+            # ack precedes a DB-backed generation_update. Closing TestClient here
+            # cancels that query mid-flight and can strand aiosqlite during teardown.
+            state = ws.receive_json()
 
     assert ack["type"] == "ack"
     assert ack["user_message_id"] == str(prior.id)
     assert ack["client_message_id"] == str(client_id)
     assert ack["duplicate"] is True
+    assert state["type"] == "generation_update"
     turn.assert_not_awaited()

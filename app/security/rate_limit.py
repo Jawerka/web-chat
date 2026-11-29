@@ -31,14 +31,20 @@ def _prune(key: str, now: float, window: float) -> None:
         times.pop(0)
 
 
-def check_rate_limit(key: str, *, limit: int | None = None, window_sec: int | None = None) -> None:
+def check_rate_limit(
+    key: str,
+    *,
+    limit: int | None = None,
+    window_sec: int | None = None,
+    force: bool = False,
+) -> None:
     """
     Учесть один запрос; при превышении — RateLimitExceeded.
 
     Args:
         key: Обычно IP клиента + суффикс endpoint.
     """
-    if not settings.rate_limit_enabled:
+    if not settings.rate_limit_enabled and not force:
         return
     lim = limit if limit is not None else settings.rate_limit_requests
     window = float(window_sec if window_sec is not None else settings.rate_limit_window_sec)

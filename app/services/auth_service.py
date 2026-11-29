@@ -99,7 +99,12 @@ async def authenticate_login(
 ) -> User:
     """Проверить учётные данные; обновить last_login_at."""
     try:
-        check_rate_limit(f"auth-login:{client_ip}")
+        check_rate_limit(
+            f"auth-login:{client_ip}",
+            limit=5,
+            window_sec=60,
+            force=True,
+        )
     except RateLimitExceeded as exc:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,

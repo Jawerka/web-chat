@@ -5,12 +5,14 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import logging
 import re
+import socket
 import uuid
 from os import stat_result
 from pathlib import Path
-from urllib.parse import unquote, urlparse
+from urllib.parse import unquote, urljoin, urlparse
 
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -409,6 +411,7 @@ class MediaService:
         url: str,
         *,
         conversation_id: uuid.UUID | None = None,
+        allow_external_fetch: bool = True,
     ) -> str:
         """
         Привести URL к локальному /media/asset/{id}.
@@ -427,6 +430,8 @@ class MediaService:
             if url.startswith("/media/"):
                 fetch_url = f"http://127.0.0.1:{settings.web_port}{url}"
             elif url.startswith("http://") or url.startswith("https://"):
+                if not allow_external_fetch:
+                    return url
                 fetch_url = url
             else:
                 return url
@@ -587,6 +592,7 @@ class MediaService:
         url: str,
         *,
         conversation_id: uuid.UUID | None = None,
+        allow_external_fetch: bool = True,
     ) -> str:
         """
         Гарантировать рабочий /media/asset/ URL (импорт legacy / generated при чтении).
@@ -615,7 +621,11 @@ class MediaService:
             return url
 
         if url.startswith("http://") or url.startswith("https://") or url.startswith("/media/"):
-            return await self.normalize_image_url(url, conversation_id=conversation_id)
+            return await self.normalize_image_url(
+                url,
+                conversation_id=conversation_id,
+                allow_external_fetch=allow_external_fetch,
+            )
 
         return url
 
@@ -663,7 +673,11 @@ class MediaService:
         new_images: list[str] = []
         new_asset_ids: list[str] = []
         for raw in candidates:
-            fixed = await self.ensure_asset_url(raw, conversation_id=conversation_id)
+            fixed = await self.ensure_asset_url(
+                raw,
+                conversation_id=conversation_id,
+                allow_external_fetch=False,
+            )
             aid = parse_asset_id_from_url(fixed)
             if aid:
                 if await self._repo.get_by_id(aid) is None:
@@ -689,7 +703,11 @@ class MediaService:
                 p = dict(part)
                 if p.get("type") == "image_url" and p.get("image_url", {}).get("url"):
                     old = p["image_url"]["url"]
-                    fixed = await self.ensure_asset_url(old, conversation_id=conversation_id)
+                    fixed = await self.ensure_asset_url(
+                        old,
+                        conversation_id=conversation_id,
+                        allow_external_fetch=False,
+                    )
                     p["image_url"] = dict(p["image_url"])
                     p["image_url"]["url"] = fixed
                     aid = parse_asset_id_from_url(fixed)
@@ -736,24 +754,69 @@ def _name_from_url(url: str) -> str:
 
 
 async def _fetch_url_bytes(url: str) -> tuple[bytes, str]:
-    """Скачать изображение по HTTP(S) с лимитом размера."""
+    """Скачать публичное изображение, проверяя каждый redirect и размер."""
+    current = url
+    timeout = httpx.Timeout(8.0, connect=4.0)
     async with httpx.AsyncClient(
-        timeout=settings.request_timeout,
-        follow_redirects=True,
+        timeout=timeout,
+        follow_redirects=False,
+        trust_env=False,
     ) as client:
-        async with client.stream("GET", url) as resp:
-            resp.raise_for_status()
-            content_type = (resp.headers.get("content-type") or "image/png").split(";")[0]
-            if not content_type.startswith("image/"):
-                raise ValueError(f"Не изображение: {content_type}")
-            chunks: list[bytes] = []
-            size = 0
-            async for chunk in resp.aiter_bytes():
-                size += len(chunk)
-                if size > _MAX_IMPORT_BYTES:
-                    raise ValueError("Изображение слишком большое")
-                chunks.append(chunk)
-            return b"".join(chunks), content_type
+        for _ in range(4):
+            await _assert_public_fetch_target(current)
+            async with client.stream("GET", current) as resp:
+                if resp.is_redirect:
+                    location = resp.headers.get("location")
+                    if not location:
+                        raise ValueError("Redirect без Location")
+                    current = urljoin(current, location)
+                    continue
+                resp.raise_for_status()
+                content_type = (resp.headers.get("content-type") or "image/png").split(";")[0]
+                if not content_type.startswith("image/"):
+                    raise ValueError(f"Не изображение: {content_type}")
+                chunks: list[bytes] = []
+                size = 0
+                async for chunk in resp.aiter_bytes():
+                    size += len(chunk)
+                    if size > _MAX_IMPORT_BYTES:
+                        raise ValueError("Изображение слишком большое")
+                    chunks.append(chunk)
+                return b"".join(chunks), content_type
+    raise ValueError("Слишком много redirect при загрузке изображения")
+
+
+async def _assert_public_fetch_target(url: str) -> None:
+    """Запретить loopback/private/link-local адреса до каждого сетевого шага."""
+    parsed = urlparse(url)
+    if (
+        parsed.scheme not in {"http", "https"}
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
+        raise ValueError("Недопустимый URL изображения")
+    try:
+        literal = ipaddress.ip_address(parsed.hostname)
+    except ValueError:
+        literal = None
+    if literal is not None:
+        addresses = [literal]
+    else:
+        try:
+            port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        except ValueError as exc:
+            raise ValueError("Недопустимый порт URL") from exc
+        infos = await asyncio.to_thread(
+            socket.getaddrinfo,
+            parsed.hostname,
+            port,
+            0,
+            socket.SOCK_STREAM,
+        )
+        addresses = [ipaddress.ip_address(info[4][0]) for info in infos]
+    if not addresses or any(not address.is_global for address in addresses):
+        raise ValueError("Запрос к локальному или служебному адресу запрещён")
 
 
 def _generated_filename_from_url(captured: str) -> str:

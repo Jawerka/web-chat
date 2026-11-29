@@ -15,15 +15,21 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from fastmcp import FastMCP
+from fastmcp.server.auth import require_scopes
 
 from app.config import settings
 from app.integrations.document_tools import register_document_tools
+from app.integrations.mcp_auth import (
+    authorize_mcp_conversation,
+    build_mcp_auth,
+    current_mcp_user_id,
+)
 from app.integrations.mcp_loop import run_on_main_loop
 from app.integrations.sd_tools import register_sd_tools
 
 logger = logging.getLogger(__name__)
 
-mcp = FastMCP("web-chat")
+mcp = FastMCP("web-chat", auth=build_mcp_auth())
 register_sd_tools(mcp)
 register_document_tools(mcp)
 
@@ -48,12 +54,14 @@ async def _run_inprocess_handler(
     args: dict[str, Any],
     *,
     conversation_id: str | None = None,
+    owner_user_id: uuid.UUID | None = None,
 ) -> str:
     """Same in-process ToolExecutor path as chat; never HTTP to :8091."""
     from app.integrations.tool_executor import ToolExecutor
 
     executor = ToolExecutor(
         conversation_id=_optional_uuid(conversation_id),
+        owner_user_id=owner_user_id,
         cancel_event=asyncio.Event(),
     )
     tool_result = await handler(executor, args)
@@ -63,11 +71,11 @@ async def _run_inprocess_handler(
 def register_network_tools(mcp_server: FastMCP) -> None:
     """Register direct document and web-search tools for MCP clients."""
 
-    @mcp_server.tool()
+    @mcp_server.tool(auth=require_scopes("conversation:read"))
     async def search_conversation_documents(
         query: str,
+        conversation_id: str,
         top_k: int = 0,
-        conversation_id: str = "",
     ) -> str:
         """
         Search document chunks in this conversation (RAG). Same-conversation only.
@@ -76,6 +84,11 @@ def register_network_tools(mcp_server: FastMCP) -> None:
         """
         from app.integrations.tools.handlers import handle_search_conversation_documents
 
+        owner_user_id = current_mcp_user_id()
+        conversation_uuid = await authorize_mcp_conversation(
+            conversation_id,
+            owner_user_id,
+        )
         payload: dict[str, Any] = {"query": query}
         if top_k > 0:
             payload["top_k"] = top_k
@@ -84,11 +97,12 @@ def register_network_tools(mcp_server: FastMCP) -> None:
             _run_inprocess_handler(
                 handle_search_conversation_documents,
                 payload,
-                conversation_id=conversation_id or None,
+                conversation_id=str(conversation_uuid),
+                owner_user_id=owner_user_id,
             ),
         )
 
-    @mcp_server.tool()
+    @mcp_server.tool(auth=require_scopes("web:search"))
     async def web_search(query: str) -> str:
         """
         Web search: built-in ddgs when WEB_SEARCH_URL is empty, else GET URL?q=.
@@ -98,6 +112,7 @@ def register_network_tools(mcp_server: FastMCP) -> None:
         """
         from app.integrations.tools.handlers import handle_web_search
 
+        current_mcp_user_id()
         logger.info("MCP web_search")
         return await run_on_main_loop(_run_inprocess_handler(handle_web_search, {"query": query}))
 

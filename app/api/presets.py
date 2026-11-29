@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.schemas import PresetOut, PresetUpdate
 from app.db.repositories import PresetRepository
 from app.db.session import get_db
+from app.services.request_user import RequestUser, require_admin
 
 router = APIRouter(prefix="/presets", tags=["presets"])
 
@@ -31,6 +32,7 @@ async def update_preset(
     preset_id: uuid.UUID,
     body: PresetUpdate,
     db: AsyncSession = Depends(get_db),
+    _admin: RequestUser = Depends(require_admin),
 ) -> PresetOut:
     """Обновить системный промпт пресета."""
     repo = PresetRepository(db)
@@ -47,6 +49,7 @@ async def update_preset(
 async def set_default_preset(
     preset_id: uuid.UUID,
     db: AsyncSession = Depends(get_db),
+    _admin: RequestUser = Depends(require_admin),
 ) -> PresetOut:
     """Установить пресет по умолчанию для новых бесед."""
     repo = PresetRepository(db)
