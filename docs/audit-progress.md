@@ -854,3 +854,6 @@ width/padding/status отключены; процент имеет постоя�
 23 JS-проверки passed; health после выкладки OK. Живой переход SD требует
 проверки на следующей генерации владельца.
 Rollback: /var/backups/web-chat/rollback-stable-status-20261129.tar.gz.
+
+### Полная проверка composer — 2026-11-29
+336 итоговых сочетаний размера/режима/состояния/темы и 40 проверок форматов; 72 JS passed. Исправлены выход панели img2img за экран и несжатие textarea после длинного текста (CSS height transition мешал scrollHeight). Подробности: docs/COMPOSER-VISUAL-QA-2026-11-29.md. Реальные мобильные клавиатуры и Safari не проверялись.
