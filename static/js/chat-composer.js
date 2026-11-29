@@ -326,6 +326,8 @@
     const fadeH = fadeEl?.offsetHeight || 100;
     const pad = Math.max(120, composer.offsetHeight + fadeH + 20);
     document.documentElement.style.setProperty('--composer-scroll-pad', `${pad}px`);
+    const cardHeight = composer.querySelector?.('.chat-composer-card')?.offsetHeight || composer.offsetHeight;
+    document.documentElement.style.setProperty('--composer-card-height', `${cardHeight}px`);
   }
 
   function chatInputMetrics(app) {
@@ -345,6 +347,9 @@
   function autoResizeInput(app) {
     const ta = app.$.userInput;
     if (!ta) return;
+    const inputRow = ta.closest('.composer-input-row');
+    // Измеряем компактную ширину каждый раз: иначе перенос может зациклить раскладку.
+    inputRow?.classList.remove('is-expanded');
 
     const { lineHeight, padY, borderY, maxRows, minH, maxH } = chatInputMetrics(app);
 
@@ -356,8 +361,13 @@
       return;
     }
 
+    ta.rows = 1;
     ta.style.height = '0px';
-    const contentH = ta.scrollHeight;
+    let contentH = ta.scrollHeight;
+    if (contentH > minH + lineHeight * 0.5) {
+      inputRow?.classList.add('is-expanded');
+      contentH = ta.scrollHeight;
+    }
     const nextH = Math.min(Math.max(contentH, minH), maxH);
     ta.style.height = `${nextH}px`;
 

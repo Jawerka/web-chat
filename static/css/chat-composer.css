@@ -1496,13 +1496,17 @@
   right: 12px; bottom: calc(100% + 8px); width: min(360px, calc(100% - 24px));
 }
 
-/* Текст использует всю ширину, инструменты — отдельную нижнюю строку. */
+/* Компактная строка превращается в редактор с внутренними инструментами. */
 .chat-composer-card .composer-input-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  grid-template-areas: "input input input" "attachments mode actions";
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  grid-template-areas: "attachments input mode actions";
   align-items: center;
   gap: var(--space-1) var(--space-2);
+}
+.chat-composer-card .composer-input-row.is-expanded {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-areas: "input input input" "attachments mode actions";
 }
 .chat-composer-card .composer-input-wrap { grid-area: input; width: 100%; }
 .chat-composer-card .composer-toolbar--start { grid-area: attachments; }
@@ -1535,6 +1539,8 @@
 }
 .chat-composer-card .chat-input,
 .chat-composer-card .chat-input:focus {
+  flex: none;
+  transition: none;
   outline: none;
   background: transparent;
   border-color: transparent;
@@ -1543,8 +1549,8 @@
   padding-inline: 8px;
 }
 .chat-composer-card .composer-input-wrap {
-  padding-bottom: 6px;
-  border-bottom: 1px solid color-mix(in srgb, var(--color-border) 65%, transparent);
+  padding-bottom: 0;
+  border-bottom: 0;
 }
 .chat-composer-card .composer-input-row { row-gap: 6px; }
 .chat-composer-card .composer-toolbar--start { gap: 2px; }
@@ -1561,7 +1567,27 @@
 }
 @media (max-width: 768px) {
   .chat-composer-card { border-radius: 20px; padding: 8px 10px; }
+  .chat-composer-card .composer-input-row {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    grid-template-areas: "input input input" "attachments mode actions";
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .chat-composer-card { transition: none; }
+}
+
+/* Раскрытая панель должна помещаться над редактором даже в landscape. */
+.chat-composer-card .img2img-gen-preset-panel {
+  --composer-panel-clearance: 24px;
+  max-height: max(48px, calc(100dvh - var(--composer-card-height, 160px) - var(--composer-panel-clearance)));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.chat-composer-card .composer-tools-menu {
+  max-height: calc(100dvh - 100px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+@media (max-width: 768px) {
+  .chat-composer-card .img2img-gen-preset-panel { --composer-panel-clearance: 80px; }
 }
