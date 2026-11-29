@@ -17,6 +17,7 @@ async def test_public_config_includes_llm_model(client: AsyncClient) -> None:
     assert "sd_webui_url" in data
     assert "max_upload_mb" in data
     assert "wd_tagger_enabled" in data
+    assert data["max_generated_images_per_turn"] == 10
 
 
 @pytest.mark.asyncio

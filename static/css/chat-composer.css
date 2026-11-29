@@ -816,22 +816,22 @@
 
   .chat-preset-toolbar {
     align-self: stretch;
-    margin: 6px max(10px, env(safe-area-inset-right, 0px)) 0 max(10px, env(safe-area-inset-left, 0px));
+    margin: calc(var(--header-h) + env(safe-area-inset-top, 0px) + 6px)
+      max(10px, env(safe-area-inset-right, 0px)) 0
+      max(10px, env(safe-area-inset-left, 0px));
     transform: none;
     flex-direction: column;
     align-items: stretch;
     gap: 5px;
     width: auto;
     max-width: none;
-    padding: 7px 9px 8px;
-    border-radius: 14px;
+    padding: 2px;
+    border-radius: 0;
   }
 
   .chat-preset-toolbar-row { width: 100%; }
-  .chat-preset-toolbar-label { display: none; }
   .mode-segments { display: flex; flex: 1 1 auto; min-width: 0; overflow-x: auto; }
   .mode-segments button { flex: 1 0 auto; min-height: 38px; padding-inline: 8px; font-size: 12px; }
-  .chat-mode-hint { max-width: none; font-size: 11px; }
 
   .chat-preset-toolbar.has-img2img-preset {
     max-width: none;
@@ -1132,6 +1132,11 @@
 }
 
 .message-reasoning-summary {
+  display: flex;
+  width: fit-content;
+  min-height: 18px;
+  align-items: center;
+  gap: 8px;
   cursor: pointer;
   font-weight: 600;
   color: var(--color-text);
@@ -1140,6 +1145,26 @@
 
 .message-reasoning-summary::-webkit-details-marker {
   display: none;
+}
+
+.message-reasoning.is-thinking .message-reasoning-summary::after {
+  width: 11px;
+  height: 11px;
+  border: 2px solid color-mix(in srgb, var(--color-primary) 28%, transparent);
+  border-top-color: var(--color-primary);
+  border-radius: 50%;
+  content: '';
+  animation: spin .8s linear infinite;
+}
+
+.message-reasoning.is-thinking .message-reasoning-summary[aria-label="Модель готовит ответ"] {
+  min-width: 20px;
+  min-height: 20px;
+}
+
+.message-reasoning.is-thinking .message-reasoning-summary[aria-label="Модель готовит ответ"]::after {
+  width: 14px;
+  height: 14px;
 }
 
 .message-reasoning-body {

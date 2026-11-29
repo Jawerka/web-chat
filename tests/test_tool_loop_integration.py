@@ -1,4 +1,4 @@
-"""Интеграционный тест: лимит img2img в одном ходе."""
+"""Интеграционный тест: лимит повторов img2img в одном ходе."""
 
 from __future__ import annotations
 
@@ -14,16 +14,11 @@ from tests.helpers import api_create_conversation
 
 
 @pytest.mark.asyncio
-async def test_image_budget_limits_img2img_calls_in_one_turn(
+async def test_repeat_limit_limits_img2img_calls_in_one_turn(
     client,
     test_conv_title: str,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Три разрешенных кадра исчерпывают бюджет; следующий img2img не выполняется."""
-    from app.config import settings
-
-    monkeypatch.setattr(settings, "max_generated_images_per_turn", 3)
-    monkeypatch.setattr(settings, "sd_txt2img_max_n_iter", 3)
+    """После трёх вызовов img2img четвёртый блокирует защита от повторов."""
 
     conv = await api_create_conversation(client, test_conv_title)
     conv_id = uuid.UUID(conv["id"])

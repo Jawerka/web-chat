@@ -28,6 +28,8 @@ def test_resume_progress_declares_render_state_and_restores_server_progress() ->
 
     assert "status.progress_label || status.progress_stage" in body
     assert "status.progress_percent" in body
+    assert "status.progress_preview" in body
+    assert "preview: status.progress_preview" in body
     assert "status.progress_detail" in body
     assert "this.showProgress(status.progress_label" in body
     assert "status.subagents" not in body

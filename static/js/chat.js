@@ -1763,7 +1763,8 @@ class ChatApp {
       details.className = 'message-reasoning';
       const summary = document.createElement('summary');
       summary.className = 'message-reasoning-summary';
-      summary.textContent = 'Размышления модели';
+      summary.textContent = '';
+      summary.setAttribute('aria-label', 'Модель готовит ответ');
       const body = document.createElement('pre');
       body.className = 'message-reasoning-body';
       details.append(summary, body);
@@ -1774,10 +1775,33 @@ class ChatApp {
     return details.querySelector('.message-reasoning-body');
   }
 
+  _setStreamThinking(active) {
+    if (!this.streamEl) return;
+    const body = this._ensureStreamReasoningShell();
+    const details = this.streamEl.querySelector(':scope > .message-reasoning');
+    const summary = details?.querySelector('.message-reasoning-summary');
+    if (!body || !details || !summary) return;
+    const hasReasoning = Boolean(body.textContent.trim());
+    if (active) {
+      details.classList.add('is-thinking');
+      summary.textContent = hasReasoning ? 'Размышляю…' : '';
+      summary.setAttribute('aria-label', hasReasoning ? 'Размышляю' : 'Модель готовит ответ');
+      details.setAttribute('aria-busy', 'true');
+    } else if (hasReasoning) {
+      details.classList.remove('is-thinking');
+      summary.textContent = 'Размышления модели';
+      summary.setAttribute('aria-label', 'Размышления модели');
+      details.removeAttribute('aria-busy');
+    } else {
+      details.remove();
+    }
+  }
+
   _renderStreamReasoning(text) {
     const pre = this._ensureStreamReasoningShell();
     if (!pre) return;
     pre.textContent = text || '';
+    this._setStreamThinking(Boolean(this.streaming || this._generationResumeActive));
     this._syncAssistantLayoutClasses(this.streamEl);
   }
 
@@ -1785,10 +1809,8 @@ class ChatApp {
     const streamId = this.streamRow?.dataset?.messageId;
     if (streamId) this._ensureStreamBoundToMessageId(streamId);
     if (!this._ensureStreamTarget() || !this.streamImagesEl) return;
-    this._removeGenerationSlot();
     const added = this._appendImagesToGrid(this.streamImagesEl, urls);
     if (added > 0) {
-      this._setStatusPreview(this.streamEl.querySelector('.message-status'), null);
       this._syncGenerationResults();
       this._generationHadImages = true;
       // Пока ход ещё идёт, статус оставляем (SD batch / img2img): CSS умеет текст+картинки+progress.
@@ -1856,6 +1878,15 @@ class ChatApp {
     return true;
   }
 
+  _clearGenerationSlotPreview() {
+    const img = this.streamImagesEl?.querySelector(
+      ':scope > .message-generation-slot .message-generation-slot-preview',
+    );
+    if (!img) return;
+    img.removeAttribute('src');
+    img.hidden = true;
+  }
+
   _showGenerationError(summary) {
     const slot = this.streamImagesEl?.querySelector(':scope > .message-generation-slot');
     if (!slot) return;
@@ -1892,7 +1923,13 @@ class ChatApp {
         : (Array.isArray(args?.denoising_strengths) && args.denoising_strengths.length
           ? args.denoising_strengths.length
           : 1);
-      this._generationExpectedCount = Math.max(1, Math.min(50, Math.trunc(rawCount || 1)));
+      const imageLimit = Number(this.config?.max_generated_images_per_turn || 10);
+      this._generationExpectedCount = Math.max(
+        1,
+        Math.min(imageLimit, Math.trunc(rawCount || 1)),
+      );
+      this._generationLastProgressStep = null;
+      this._generationLastProgressPercent = null;
       const width = Number(args?.width || 1);
       const height = Number(args?.height || 1);
       this._generationAspectRatio = Math.max(0.5, Math.min(2, width / height));
@@ -1995,6 +2032,19 @@ class ChatApp {
       );
       const countLabel = `Изображение ${Math.min(completed + 1, this._generationExpectedCount)} из ${this._generationExpectedCount}`;
       detail = [countLabel, detail].filter(Boolean).join(' · ');
+      const stepMatch = /(?:шаг|step)\s*(\d+)\s*(?:\/|из)\s*\d+/i.exec(String(msg.detail || ''));
+      const step = stepMatch ? Number(stepMatch[1]) : null;
+      const percent = typeof msg.percent === 'number' ? msg.percent : null;
+      const stepReset = step != null
+        && this._generationLastProgressStep != null
+        && step < this._generationLastProgressStep;
+      const percentReset = percent != null
+        && this._generationLastProgressPercent != null
+        && percent <= 2
+        && this._generationLastProgressPercent > 2;
+      if (stepReset || percentReset) this._clearGenerationSlotPreview();
+      if (step != null) this._generationLastProgressStep = step;
+      if (percent != null) this._generationLastProgressPercent = percent;
     }
     const previewInSlot = hasSlot && this._setGenerationSlotPreview(msg.preview);
     this.showProgress(msg.label, {
@@ -2196,6 +2246,7 @@ class ChatApp {
         percent: status.progress_percent,
         detail: status.progress_detail,
         tool: status.active_tool,
+        preview: status.progress_preview,
       });
       return;
     }
@@ -2479,6 +2530,7 @@ class ChatApp {
     const assistantMessageId = msg?.assistant_message_id;
     const conversationTitle = msg?.conversation_title;
     WebChatPreloadModels?.recordWarmedAt?.();
+    this._setStreamThinking(false);
     this._turnSettling = true;
     this._clearGenerationSyncTimer();
     this._generationResumeActive = false;
@@ -3080,11 +3132,25 @@ class ChatApp {
     this.streamEl.prepend(status);
     this._syncGenerationResults();
 
+    const stage = opts.stage || '';
+    const silentLlmStage = ['llm_thinking', 'llm_typing', 'llm_tools'].includes(stage)
+      || text === 'Подготовка ответа…';
+    if (silentLlmStage) {
+      this._setStreamThinking(stage === 'llm_thinking');
+      this._setStatusPreview(status, null);
+      status.classList.add('hidden');
+      status.dataset.announcedStage = '';
+      this.streamEl.classList.remove('has-live-preview');
+      this._syncBusyWaitingClasses();
+      return;
+    }
+    this._setStreamThinking(false);
+
     const resolvedLabel = this._resolveProgressLabel(text, opts);
     const detail = (opts.detail || '').trim();
     const hasPercent = typeof opts.percent === 'number' && !Number.isNaN(opts.percent);
     const percentText = hasPercent ? `${Math.round(opts.percent)}%` : '';
-    const nextStage = opts.stage || '';
+    const nextStage = stage;
     const sameProgressSnapshot = (
       labelEl.textContent === resolvedLabel
       && (detailEl ? detailEl.textContent.trim() === detail : !detail)

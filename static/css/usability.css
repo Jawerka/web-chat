@@ -16,7 +16,6 @@
 .settings-save-fab:hover:not(:disabled) { box-shadow: none; transform: none; }
 .settings-save-fab.is-success { background: var(--color-success); box-shadow: none; }
 body.dark-theme .settings-save-fab { color: var(--color-bg); }
-.chat-mode-hint { margin: 4px 0 0; color: var(--color-text-muted); font-size: 12px; line-height: 1.5; }
 .message-image-frame img[role="button"] { cursor: zoom-in; }
 .gallery-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 20px; }
 .gallery-search { flex: 1 1 240px; display: flex; flex-direction: column; gap: 6px; }
@@ -32,7 +31,6 @@ body.dark-theme .settings-save-fab { color: var(--color-bg); }
   .settings-content { padding-inline: 12px; }
   .settings-save-fab { min-height: 44px; padding: 10px 14px; }
   .settings-inline-row--sd select.settings-field-input { flex: 0 0 auto; width: 100%; height: 44px; min-height: 44px; }
-  .chat-mode-hint { font-size: 11px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; }

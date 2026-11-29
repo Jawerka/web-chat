@@ -68,4 +68,7 @@ async def get_generation_state(
         result["progress_detail"] = progress.get("detail")
         if "percent" in progress:
             result["progress_percent"] = progress.get("percent")
+        preview = progress.get("preview")
+        if isinstance(preview, str) and preview.startswith("data:image/"):
+            result["progress_preview"] = preview
     return result

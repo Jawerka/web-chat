@@ -221,14 +221,6 @@
   function updateChatToolbar(app) {
     const show = Boolean(app.currentConvId) && !app.$.chatHistory?.classList.contains('hidden');
     app.$.chatPresetToolbar?.classList.toggle('hidden', !show);
-    const preset = app.presets.find((item) => String(item.id) === String(app.currentConv?.preset_id));
-    const hint = document.getElementById('chat-mode-hint');
-    if (hint) hint.textContent = ({
-      default: 'Диалог, изображения и поиск в интернете',
-      image_gen: 'Опишите сцену — получите новое изображение',
-      img2img: 'Прикрепите изображение и опишите изменения',
-      document_analysis: 'Прикрепите PDF, DOCX, TXT или CSV и задайте вопрос',
-    })[preset?.slug] || '';
     WebChatImg2imgPreset?.syncVisibility?.(app);
   }
 

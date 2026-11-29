@@ -8,8 +8,10 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
+from app.api.static_assets import register_asset_rev
+
 _ROOT = Path(__file__).resolve().parents[2]
-templates = Jinja2Templates(directory=str(_ROOT / "templates"))
+templates = register_asset_rev(Jinja2Templates(directory=str(_ROOT / "templates")))
 
 router = APIRouter(tags=["pages"])
 

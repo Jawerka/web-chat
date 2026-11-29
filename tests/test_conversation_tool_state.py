@@ -44,7 +44,7 @@ def test_duplicate_args_raises() -> None:
         state.before_tool("img2img", args, cancel_event=asyncio.Event())
 
 
-def test_img2img_calls_are_limited_by_image_budget(monkeypatch) -> None:
+def test_img2img_uses_repeat_limit_not_image_budget(monkeypatch) -> None:
     from app.config import settings
 
     monkeypatch.setattr(settings, "max_generated_images_per_turn", 3)
@@ -54,8 +54,11 @@ def test_img2img_calls_are_limited_by_image_budget(monkeypatch) -> None:
     state.before_tool("img2img", {"n": 1}, cancel_event=ev)
     state.before_tool("img2img", {"n": 2}, cancel_event=ev)
     state.before_tool("img2img", {"n": 3}, cancel_event=ev)
-    with pytest.raises(ToolAntiLoopExceeded, match="Исчерпан лимит 3 изображений"):
+    with pytest.raises(ToolAntiLoopExceeded, match="Слишком много вызовов img2img") as exc:
         state.before_tool("img2img", {"n": 4}, cancel_event=ev)
+    assert exc.value.kind == "max_same"
+    assert state.generated_image_count == 0
+    assert state.image_budget_note() is None
 
 
 def test_max_same_web_search_raises() -> None:
@@ -112,7 +115,7 @@ def test_generate_image_count_is_clamped_to_remaining_budget(
     assert second["count"] == 7
 
 
-def test_img2img_variants_share_the_generate_image_budget(
+def test_img2img_variants_do_not_consume_generate_image_budget(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from app.config import settings
@@ -128,14 +131,18 @@ def test_img2img_variants_share_the_generate_image_budget(
         "prompt": "variations",
         "denoising_strengths": [0.2, 0.3, 0.4, 0.5],
     }
-    assert state.before_tool("img2img", edit, cancel_event=asyncio.Event()) == 2
-    assert edit["denoising_strengths"] == [0.2, 0.3]
+    assert state.before_tool("img2img", edit, cancel_event=asyncio.Event()) is None
+    assert edit["denoising_strengths"] == [0.2, 0.3, 0.4, 0.5]
+    assert state.generated_image_count == 3
+    assert state.image_budget_note() is None
+
+    next_generate = {"prompt": "another scene", "count": 2}
+    assert state.before_tool(
+        "generate_image", next_generate, cancel_event=asyncio.Event()
+    ) == 2
     state.settle_generate_image(2, 2)
     assert state.generated_image_count == 5
-    assert state.image_budget_note() == (
-        "Готово 5 из 7. Достигнут лимит 5 изображений за ход; "
-        "оставшиеся изображения не запускались."
-    )
+    assert state.image_budget_note() is None
 
 
 def test_generate_image_calls_share_ten_image_budget(monkeypatch: pytest.MonkeyPatch) -> None:

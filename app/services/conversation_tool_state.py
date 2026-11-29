@@ -14,7 +14,7 @@ from app.integrations.media_utils import parse_asset_id_from_url
 
 SD_TOOL_NAMES = frozenset({"generate_image", "img2img", "upscale_images"})
 WEB_TOOL_NAMES = frozenset({"web_search"})
-IMAGE_BUDGET_TOOLS = frozenset({"generate_image", "img2img"})
+IMAGE_BUDGET_TOOLS = frozenset({"generate_image"})
 
 
 def _normalize_tool_args(name: str, args: dict[str, Any]) -> dict[str, Any]:
@@ -81,11 +81,7 @@ class ConversationToolState:
         requested_count = granted_count = None
         if name in IMAGE_BUDGET_TOOLS:
             try:
-                if name == "generate_image":
-                    requested_count = max(1, int(args.get("count", 1)))
-                else:
-                    strengths = args.get("denoising_strengths")
-                    requested_count = max(1, len(strengths)) if strengths else 1
+                requested_count = max(1, int(args.get("count", 1)))
             except (TypeError, ValueError):
                 requested_count = 1
             self._requested_images = max(
@@ -107,14 +103,9 @@ class ConversationToolState:
                     kind="image_budget",
                 )
             granted_count = min(requested_count, remaining)
-            if granted_count < requested_count and name == "generate_image":
+            if granted_count < requested_count:
                 self._image_budget_blocked = True
                 args["count"] = granted_count
-            elif granted_count < requested_count and name == "img2img":
-                self._image_budget_blocked = True
-                strengths = args.get("denoising_strengths")
-                if isinstance(strengths, list):
-                    args["denoising_strengths"] = strengths[:granted_count]
 
         self._counts_by_name[name] = self._counts_by_name.get(name, 0) + 1
         count = self._counts_by_name[name]

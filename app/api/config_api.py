@@ -54,6 +54,8 @@ class PublicConfigOut(BaseModel):
 
     max_files_per_message: int
 
+    max_generated_images_per_turn: int
+
     public_base_url: str
     public_base_url_lan: str
     public_base_url_vpn: str | None = None
@@ -146,6 +148,10 @@ async def get_public_config() -> PublicConfigOut:
     return PublicConfigOut(
         max_upload_mb=settings.max_upload_mb,
         max_files_per_message=settings.max_files_per_message,
+        max_generated_images_per_turn=min(
+            settings.max_generated_images_per_turn,
+            settings.sd_txt2img_max_n_iter,
+        ),
         public_base_url=resolve_public_base_url(),
         public_base_url_lan=public_base_url_lan(),
         public_base_url_vpn=public_base_url_vpn(),

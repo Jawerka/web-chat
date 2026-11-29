@@ -6,9 +6,9 @@
   <meta name="theme-color" content="#0f1419">
   <title>{{ title }}</title>
   <link rel="icon" href="/favicon.ico" type="image/svg+xml">
-  <link rel="stylesheet" href="/static/css/tokens.css">
+  <link rel="stylesheet" href="/static/css/tokens.css?v={{ asset_rev }}">
   <link rel="stylesheet" href="/static/css/chat-layout.css?v={{ static_css_v }}">
-  <link rel="stylesheet" href="/static/css/shared-ui.css">
+  <link rel="stylesheet" href="/static/css/shared-ui.css?v={{ asset_rev }}">
   <link rel="stylesheet" href="/static/css/chat-sidebar.css?v={{ static_css_v }}">
   <link rel="stylesheet" href="/static/css/chat-composer.css?v={{ static_css_v }}">
   <link rel="stylesheet" href="/static/css/chat-messages.css?v={{ static_css_v }}">
@@ -150,7 +150,6 @@
 
       <div class="chat-preset-toolbar hidden" id="chat-preset-toolbar" aria-label="Режим следующего сообщения">
         <div class="chat-preset-toolbar-row">
-          <span class="chat-preset-toolbar-label">Режим</span>
           <div class="mode-segments" id="chat-mode-segments" role="group" aria-label="Режим">
             <button type="button" data-mode-slug="default" aria-pressed="false" disabled>Чат</button>
             <button type="button" data-mode-slug="image_gen" aria-pressed="false" disabled>Создать</button>
@@ -176,7 +175,6 @@
             </svg>
           </button>
         </div>
-        <p class="chat-mode-hint" id="chat-mode-hint"></p>
         <div class="img2img-gen-preset-panel hidden" id="img2img-gen-preset-panel" aria-label="Параметры img2img">
           <div class="img2img-gen-preset-inner">
             <label class="img2img-gen-preset-enable" for="img2img-gen-preset-enabled">
@@ -778,39 +776,39 @@
 
   <div class="toast-stack" id="toast-stack" aria-live="polite" aria-relevant="additions"></div>
 
-  <script src="/static/js/storage-migrate.js"></script>
+  <script src="/static/js/storage-migrate.js?v={{ asset_rev }}"></script>
   <script src="/static/js/dom-utils.js?v={{ static_js_v }}-uuid-http1"></script>
-  <script src="/static/js/dompurify.min.js"></script>
+  <script src="/static/js/dompurify.min.js?v={{ asset_rev }}"></script>
   <script src="/static/vendor/markdown-it.min.js?v={{ static_js_v }}-md14"></script>
   <script src="/static/js/markdown.js?v={{ static_js_v }}-md14"></script>
-  <script src="/static/js/datetime.js"></script>
-  <script src="/static/js/app-toast.js"></script>
-  <script src="/static/js/app-confirm.js"></script>
-  <script src="/static/js/app-log.js"></script>
-  <script src="/static/js/prompt-macros.js"></script>
-  <script src="/static/js/media-urls.js"></script>
-  <script src="/static/js/lightbox-image.js"></script>
-  <script src="/static/js/lightbox-viewer.js"></script>
-  <script src="/static/js/task-notifications.js"></script>
-  <script src="/static/js/chat-labels.js"></script>
-  <script src="/static/js/chat-message-blocks.js"></script>
-  <script src="/static/js/chat-scroll.js"></script>
+  <script src="/static/js/datetime.js?v={{ asset_rev }}"></script>
+  <script src="/static/js/app-toast.js?v={{ asset_rev }}"></script>
+  <script src="/static/js/app-confirm.js?v={{ asset_rev }}"></script>
+  <script src="/static/js/app-log.js?v={{ asset_rev }}"></script>
+  <script src="/static/js/prompt-macros.js?v={{ asset_rev }}"></script>
+  <script src="/static/js/media-urls.js?v={{ asset_rev }}"></script>
+  <script src="/static/js/lightbox-image.js?v={{ asset_rev }}"></script>
+  <script src="/static/js/lightbox-viewer.js?v={{ asset_rev }}"></script>
+  <script src="/static/js/task-notifications.js?v={{ asset_rev }}"></script>
+  <script src="/static/js/chat-labels.js?v={{ asset_rev }}"></script>
+  <script src="/static/js/chat-message-blocks.js?v={{ asset_rev }}"></script>
+  <script src="/static/js/chat-scroll.js?v={{ asset_rev }}"></script>
   <script src="/static/js/chat-messages.js?v={{ static_js_v }}"></script>
   <script src="/static/js/chat-settings.js?v={{ static_js_v }}"></script>
   <script src="/static/js/chat-appearance.js?v={{ static_js_v }}"></script>
-  <script src="/static/js/chat-logs.js"></script>
+  <script src="/static/js/chat-logs.js?v={{ asset_rev }}"></script>
   <script src="/static/js/chat-presets.js?v={{ static_js_v }}"></script>
-  <script src="/static/js/conv-title-format.js"></script>
-  <script src="/static/js/base-reconnecting-socket.js"></script>
+  <script src="/static/js/conv-title-format.js?v={{ asset_rev }}"></script>
+  <script src="/static/js/base-reconnecting-socket.js?v={{ asset_rev }}"></script>
   <script src="/static/js/chat-ws.js?v={{ static_js_v }}"></script>
-  <script src="/static/js/chat-auth.js"></script>
+  <script src="/static/js/chat-auth.js?v={{ asset_rev }}"></script>
   <script src="/static/js/chat-composer.js?v={{ static_js_v }}-uuid-http1"></script>
   <script src="/static/js/chat-preload-models.js?v={{ static_js_v }}"></script>
-  <script src="/static/js/chat-conversations.js"></script>
-  <script src="/static/js/gallery-sd-bridge.js"></script>
+  <script src="/static/js/chat-conversations.js?v={{ static_js_v }}-new-chat-043"></script>
+  <script src="/static/js/gallery-sd-bridge.js?v={{ asset_rev }}"></script>
   <script src="/static/js/chat-lightbox.js?v={{ static_js_v }}"></script>
-  <script src="/static/js/chat-img2img-preset.js"></script>
-  <script src="/static/js/chat/constants.js"></script>
+  <script src="/static/js/chat-img2img-preset.js?v={{ asset_rev }}"></script>
+  <script src="/static/js/chat/constants.js?v={{ asset_rev }}"></script>
   <script src="/static/js/chat/streaming-controller.js?v={{ static_js_v }}"></script>
   <script src="/static/js/chat/send-controller.js?v={{ static_js_v }}-uuid-http1"></script>
   <script src="/static/js/chat/sidebar-controller.js?v={{ static_js_v }}"></script>

@@ -4,15 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{ title }} — web-chat</title>
-  <link rel="stylesheet" href="/static/css/tokens.css">
-  <link rel="stylesheet" href="/static/css/chat-layout.css">
-  <link rel="stylesheet" href="/static/css/shared-ui.css">
-  <link rel="stylesheet" href="/static/css/gallery.css">
-  <link rel="stylesheet" href="/static/css/gallery-uploads.css">
-  <link rel="stylesheet" href="/static/css/uploads-ref-lightbox.css">
-  <link rel="stylesheet" href="/static/css/usability.css">
-  <script src="/static/js/gallery-filters.js" defer></script>
-  <script src="/static/js/theme-boot.js" data-theme-mode="gallery"></script>
+  <link rel="stylesheet" href="/static/css/tokens.css?v={{ asset_rev }}">
+  <link rel="stylesheet" href="/static/css/chat-layout.css?v={{ asset_rev }}">
+  <link rel="stylesheet" href="/static/css/shared-ui.css?v={{ asset_rev }}">
+  <link rel="stylesheet" href="/static/css/gallery.css?v={{ asset_rev }}">
+  <link rel="stylesheet" href="/static/css/gallery-uploads.css?v={{ asset_rev }}">
+  <link rel="stylesheet" href="/static/css/uploads-ref-lightbox.css?v={{ asset_rev }}">
+  <link rel="stylesheet" href="/static/css/usability.css?v={{ asset_rev }}">
+  <script src="/static/js/gallery-filters.js?v={{ asset_rev }}" defer></script>
+  <script src="/static/js/theme-boot.js?v={{ asset_rev }}" data-theme-mode="gallery"></script>
 </head>
 <body class="gallery-body styled-scrollbar">
 
@@ -127,15 +127,15 @@
 
   <div class="toast-stack" id="toast-stack" aria-live="polite" aria-relevant="additions"></div>
 
-  <script src="/static/js/storage-migrate.js"></script>
-  <script src="/static/js/app-toast.js"></script>
-  <script src="/static/js/dom-utils.js"></script>
-  <script src="/static/js/media-urls.js"></script>
-  <script src="/static/js/base-reconnecting-socket.js"></script>
-  <script src="/static/js/system-events.js"></script>
-  <script src="/static/js/gallery-common.js"></script>
-  <script src="/static/js/gallery-sd-bridge.js"></script>
-  <script src="/static/js/uploads-ref-lightbox.js"></script>
-  <script src="/static/js/gallery-uploads.js"></script>
+  <script src="/static/js/storage-migrate.js?v={{ asset_rev }}"></script>
+  <script src="/static/js/app-toast.js?v={{ asset_rev }}"></script>
+  <script src="/static/js/dom-utils.js?v={{ asset_rev }}"></script>
+  <script src="/static/js/media-urls.js?v={{ asset_rev }}"></script>
+  <script src="/static/js/base-reconnecting-socket.js?v={{ asset_rev }}"></script>
+  <script src="/static/js/system-events.js?v={{ asset_rev }}"></script>
+  <script src="/static/js/gallery-common.js?v={{ asset_rev }}"></script>
+  <script src="/static/js/gallery-sd-bridge.js?v={{ asset_rev }}"></script>
+  <script src="/static/js/uploads-ref-lightbox.js?v={{ asset_rev }}"></script>
+  <script src="/static/js/gallery-uploads.js?v={{ asset_rev }}"></script>
 </body>
 </html>

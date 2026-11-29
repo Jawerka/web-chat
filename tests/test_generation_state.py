@@ -52,6 +52,17 @@ async def test_generation_status_includes_phase_from_draft(
         draft_id = draft.id
 
     manager.clear_streaming_message(conv_id)
+    preview = "data:image/webp;base64,frame"
+    manager.set_progress(
+        conv_id,
+        {
+            "stage": "sd_render",
+            "label": "Рисую изображение",
+            "detail": "шаг 4/20",
+            "percent": 20,
+            "preview": preview,
+        },
+    )
     with patch.object(manager, "is_busy", return_value=True):
         async with db_session.async_session_factory() as session:
             state = await get_generation_state(session, conv_id)
@@ -60,6 +71,8 @@ async def test_generation_status_includes_phase_from_draft(
     assert state["phase"] == "tool"
     assert state["active_tool"] == "generate_image"
     assert state["streaming_message_id"] == str(draft_id)
+    assert state["progress_preview"] == preview
+    manager.clear_progress(conv_id)
 
 
 @pytest.mark.asyncio

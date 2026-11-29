@@ -79,6 +79,103 @@ test('txt2img tool start reserves the requested number of image slots', () => {
   assert.equal(app._generationAspectRatio, 1.5);
 });
 
+test('txt2img slot count respects the public per-turn image budget', () => {
+  const app = appContext();
+  app.config = {max_generated_images_per_turn: 8};
+  app.streamEl = {querySelector: () => ({})};
+  app.streamImagesEl = {querySelector: () => null, querySelectorAll: () => ({length: 0})};
+  app._setStatusPreview = () => {};
+  app._ensureStreamTarget = () => true;
+  app._refreshGenerationSlot = () => {};
+  app._setUiActivityStage = () => {};
+  app.showProgress = () => {};
+  app._scheduleScrollToBottom = () => {};
+  app.onToolStart('generate_image', {count: 50, width: 1024, height: 1024});
+  assert.equal(app._generationExpectedCount, 8);
+});
+
+test('completed frames keep the current generation slot and its preview', () => {
+  const app = appContext();
+  const slot = {className: 'message-generation-slot'};
+  let refreshes = 0;
+  app.streamEl = {dataset: {}, querySelector: () => null};
+  app.streamRow = null;
+  app.streamImagesEl = {children: [slot]};
+  app._ensureStreamTarget = () => true;
+  app._appendImagesToGrid = () => { app.streamImagesEl.children.push({}); return 1; };
+  app._refreshGenerationSlot = () => { refreshes++; };
+  app._syncGenerationResults = () => {};
+  app._syncAssistantLayoutClasses = () => {};
+  app._scheduleScrollToBottom = () => {};
+  app._generationResumeActive = false;
+  app.streaming = true;
+  app._setStatusPreview = () => assert.fail('status preview should not be cleared between frames');
+
+  app.onImages(['/media/asset/next']);
+
+  assert.equal(app.streamImagesEl.children[0], slot);
+  assert.equal(refreshes, 1);
+});
+
+test('preview falls back to the status when a resumed turn has no slot', () => {
+  const app = appContext();
+  let shown;
+  app._ensureStreamTarget = () => true;
+  app.streamEl = {offsetHeight: 10};
+  app.streamImagesEl = {querySelector: () => null};
+  app._setUiActivityStage = () => {};
+  app.showProgress = (_label, options) => { shown = options; };
+  app._scheduleScrollToBottomIfStreamGrew = () => {};
+
+  app.onProgress({stage: 'sd_render', preview: 'data:image/webp;base64,frame'});
+
+  assert.equal(shown.preview, 'data:image/webp;base64,frame');
+});
+
+test('preview is cleared when the sampler step resets for the next frame', () => {
+  const app = appContext();
+  const slot = {};
+  let cleared = 0;
+  app._ensureStreamTarget = () => true;
+  app.streamEl = {offsetHeight: 10};
+  app.streamImagesEl = {querySelector: () => slot, querySelectorAll: () => ({length: 1})};
+  app._generationExpectedCount = 4;
+  app._generationStartImageCount = 0;
+  app._generationLastProgressStep = 18;
+  app._generationLastProgressPercent = 80;
+  app._setUiActivityStage = () => {};
+  app._clearGenerationSlotPreview = () => { cleared++; };
+  app._setGenerationSlotPreview = () => true;
+  app.showProgress = () => {};
+  app._scheduleScrollToBottomIfStreamGrew = () => {};
+
+  app.onProgress({stage: 'sd_render', detail: 'шаг 1/20', percent: 5, preview: 'next'});
+
+  assert.equal(cleared, 1);
+});
+
+test('user message gradient keeps readable white text in both themes', () => {
+  const css = source('static/css/chat-messages.css');
+  const tokens = source('static/css/tokens.css');
+  const layout = source('static/css/chat-layout.css');
+  const light = css.match(/\.chat-message\.user\s*\{([^}]+)\}/)?.[1] || '';
+  const dark = css.match(/body\.dark-theme \.chat-message\.user\s*\{([^}]+)\}/)?.[1] || '';
+  const contrast = hex => {
+    const channels = hex.match(/[0-9a-f]{2}/gi).map(value => parseInt(value, 16) / 255);
+    const luminance = channels.map(value => value <= 0.04045
+      ? value / 12.92
+      : ((value + 0.055) / 1.055) ** 2.4);
+    return 1.05 / (luminance[0] * 0.2126 + luminance[1] * 0.7152 + luminance[2] * 0.0722 + 0.05);
+  };
+  const colors = block => [...block.matchAll(/#([\da-f]{6})/gi)].map(match => `#${match[1]}`);
+  const token = (source, name) => source.match(new RegExp(`${name}:\\s*(#[\\da-f]{6})`, 'i'))?.[1];
+  const lightColors = [token(tokens, '--color-primary'), token(layout, '--gradient-primary-end')];
+  assert.match(light, /linear-gradient/);
+  assert.ok(lightColors.every(color => color && contrast(color) >= 4.5));
+  assert.ok(colors(dark).length >= 2, 'dark theme should override the too-light primary gradient');
+  assert.ok(colors(dark).every(color => contrast(color) >= 4.5));
+});
+
 test('attaching a DB image sends the current composer draft ID', async () => {
   const ctx = vm.createContext({
     document: {addEventListener() {}},

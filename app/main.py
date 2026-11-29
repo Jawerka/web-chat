@@ -41,6 +41,16 @@ from app.services.shutdown_service import graceful_shutdown
 
 _ROOT = Path(__file__).resolve().parents[1]
 
+
+class RevalidatedStaticFiles(StaticFiles):
+    """Static без эвристического кеша: многие ресурсы подключены без ``?v=``."""
+
+    def file_response(self, *args, **kwargs) -> Response:  # noqa: ANN002, ANN003
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
 try:
     from app.services.job_queue import QueueCapacityExceeded
 except ImportError:  # Package 041 adds queue capacity limits after this package.
@@ -124,7 +134,7 @@ def create_app() -> FastAPI:
     app.include_router(api_router, prefix="/api")
     app.include_router(media_router)
     app.include_router(ws_router)
-    app.mount("/static", StaticFiles(directory=str(_ROOT / "static")), name="static")
+    app.mount("/static", RevalidatedStaticFiles(directory=str(_ROOT / "static")), name="static")
 
     @app.get("/favicon.ico", include_in_schema=False)
     async def favicon() -> Response:

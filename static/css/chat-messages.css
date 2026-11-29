@@ -143,6 +143,7 @@
 
 body.dark-theme .chat-message.user {
   margin-top: var(--space-2);
+  background: linear-gradient(135deg, #3f6b99 0%, #2f5278 100%);
 }
 
 .chat-message.user .user-text {

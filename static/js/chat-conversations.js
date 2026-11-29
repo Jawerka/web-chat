@@ -778,26 +778,35 @@
   }
 
   async function create(app) {
-    const reusable = app.conversations.find(
-      (conv) => Number(conv.message_count || 0) === 0 && !conv.in_progress,
-    );
-    if (reusable) {
-      await app.selectConversation(reusable.id);
-      return reusable;
-    }
+    try {
+      if (app.currentConvId) {
+        const current = await app.api(
+          `/api/conversations/${encodeURIComponent(app.currentConvId)}`,
+        );
+        if (Number(current?.message_count) === 0 && !current.in_progress) {
+          app.$.userInput?.focus();
+          app.closeSidebar();
+          return current;
+        }
+      }
 
-    const title = 'Новая беседа';
-    const presetId = WebChatPresets.getLastUsedPresetId(app);
-    const body = { title };
-    if (presetId) body.preset_id = presetId;
-    const conv = await app.api('/api/conversations', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    upsertInList(app, conv);
-    await app.selectConversation(conv.id, { prefetchedConversation: conv });
-    void load(app);
+      const title = 'Новая беседа';
+      const presetId = WebChatPresets.getLastUsedPresetId(app);
+      const body = { title };
+      if (presetId) body.preset_id = presetId;
+      const conv = await app.api('/api/conversations', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      upsertInList(app, conv);
+      app.renderConvList?.();
+      await app.selectConversation(conv.id, { prefetchedConversation: conv });
+      return conv;
+    } catch (err) {
+      app.showError(err.message || 'Не удалось создать беседу');
+      return null;
+    }
   }
 
   function bindSidebarEvents(app) {

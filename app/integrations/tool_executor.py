@@ -979,6 +979,7 @@ class ToolExecutor:
         await emit(build_progress(stage_for_tool(tool_name), tool=tool_name, percent=0))
         last_preview_at = 0.0
         preview_interval = settings.sd_preview_min_interval_sec
+        poll_failure_logged = False
         while not stop.is_set():
             if self._cancel_event is not None and self._cancel_event.is_set():
                 await self._request_sd_interrupt(sd_url)
@@ -992,6 +993,13 @@ class ToolExecutor:
                     include_preview=include_preview,
                 )
             except Exception:
+                logger.log(
+                    logging.DEBUG if poll_failure_logged else logging.WARNING,
+                    "%s: опрос прогресса SD не удался",
+                    tool_name,
+                    exc_info=True,
+                )
+                poll_failure_logged = True
                 snapshot = None
             if snapshot and snapshot.get("active") and emit is not None:
                 payload = progress_from_sd_snapshot(tool_name, snapshot)

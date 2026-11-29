@@ -101,3 +101,5 @@
 - **041-operations-durability** — [спецификация](041-operations-durability/spec.md): очередь, DNS, backup/restore, CI и лимиты документов; реализация начата.
 
 - **042-chat-ux-logging-hotfix** — [спецификация](042-chat-ux-logging-hotfix/spec.md): DB-asset attach, INFO-логи после запуска MCP, параметры lightbox, фон заголовков, адаптивная панель режимов и актуальное переключение тем; выпуск и браузерная приёмка в `tasks.md`.
+
+- **043-chat-generation-ux** — [спецификация](043-chat-generation-ux/spec.md): устойчивое создание беседы, компактная панель режимов, единый reasoning-блок и сохранение live-превью между кадрами; бюджет 10 изображений за ход наследуется из текущего `main`.

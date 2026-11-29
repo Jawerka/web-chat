@@ -11,6 +11,7 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.static_assets import register_asset_rev
 from app.api.ws_events import broadcast_gallery_update
 from app.db.repositories import MediaFavoriteRepository
 from app.db.session import get_db
@@ -28,7 +29,7 @@ from app.services.gallery_uploads_service import (
 from app.services.request_user import RequestUser, get_request_user
 
 _ROOT = Path(__file__).resolve().parents[2]
-templates = Jinja2Templates(directory=str(_ROOT / "templates"))
+templates = register_asset_rev(Jinja2Templates(directory=str(_ROOT / "templates")))
 
 router = APIRouter(tags=["gallery-uploads"])
 

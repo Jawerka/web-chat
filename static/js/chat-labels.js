@@ -7,9 +7,6 @@
 
 const PROGRESS_STAGE_LABELS = {
   submit: 'Сообщение принято',
-  llm_thinking: 'Размышляю…',
-  llm_typing: 'Печатаю ответ…',
-  llm_tools: 'Выбираю действие…',
   sd_render: 'Генерация изображения…',
   sd_upscale: 'Увеличение изображения…',
   doc_read: 'Чтение документа…',
