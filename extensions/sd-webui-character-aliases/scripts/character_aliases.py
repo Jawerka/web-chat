@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import uuid
 import urllib.error
 import urllib.request
@@ -185,26 +186,41 @@ def import_from_webchat() -> tuple[list[dict], str]:
     if not isinstance(payload, list):
         raise RuntimeError("web-chat returned unexpected payload")
 
-    items: list[dict] = []
+    if not payload:
+        raise RuntimeError("web-chat returned an empty catalog; local aliases were kept")
+    imported: list[dict] = []
+    seen: set[str] = set()
     for row in payload:
         if not isinstance(row, dict):
-            continue
-        alias = str(row.get("alias") or "").strip()
-        if not alias:
-            continue
-        items.append(
+            raise RuntimeError("web-chat returned an invalid alias entry; local aliases were kept")
+        try:
+            alias = validate_alias(str(row.get("alias") or ""))
+        except ValueError as exc:
+            raise RuntimeError("web-chat returned an invalid alias; local aliases were kept") from exc
+        body = str(row.get("body") or "").strip()
+        if not body or alias in seen:
+            raise RuntimeError("web-chat returned empty or duplicate alias tags; local aliases were kept")
+        seen.add(alias)
+        imported.append(
             {
                 "id": str(row.get("id") or uuid.uuid4()),
                 "alias": alias,
                 "label": str(row.get("label") or "").strip(),
-                "body": str(row.get("body") or "").strip(),
+                "body": body,
                 "category": str(row.get("category") or "character"),
                 "updated_at": _utc_now_iso(),
             },
         )
 
+    local_only = [item for item in load_aliases()
+                  if normalize_alias(str(item.get("alias") or "")) not in seen]
+    items = imported + local_only
+    path = _data_file()
+    if path.is_file():
+        shutil.copy2(path, path.with_name("aliases.before-import.json"))
     save_aliases(items)
-    return items, f"Imported {len(items)} aliases from web-chat."
+    return items, (f"Imported {len(imported)} aliases from {base}. "
+                   f"Kept {len(local_only)} local-only aliases. Total: {len(items)}.")
 
 
 def _filter_by_category(items: list[dict], category: str) -> list[dict]:
@@ -250,14 +266,14 @@ def _alias_choices(category: str) -> list[str]:
     ]
 
 
-def _ui_import() -> tuple:
-    cid = _default_category()
+def _ui_import(category_label: str | None = None) -> tuple:
+    cid = _category_id_from_label(category_label) if category_label else _default_category()
     cat_label = _category_label_from_id(cid)
-    empty_picker = gr.update(choices=[], value=None)
     try:
         items, msg = import_from_webchat()
     except RuntimeError as exc:
-        return [], str(exc), "", "", "", cat_label, empty_picker
+        return (_table_rows(load_aliases(), cid), str(exc), "", "", "", cat_label,
+                gr.update(choices=_alias_choices(cid), value=None))
     rows = _table_rows(items, cid)
     picker = gr.update(choices=_alias_choices(cid), value=None)
     return rows, msg, "", "", "", cat_label, picker
@@ -529,7 +545,7 @@ def on_ui_tabs():
 
         btn_import.click(
             fn=_ui_import,
-            inputs=None,
+            inputs=[category_filter],
             outputs=[
                 alias_table,
                 status,
@@ -612,7 +628,11 @@ class CharacterAliasExpandScript(scripts.Script):
         return "Character Aliases"
 
     def show(self, is_img2img):
-        return False
+        # AlwaysVisible нужен, чтобы ScriptRunner вызывал process перед Generate.
+        return scripts.AlwaysVisible
+
+    def ui(self, is_img2img):
+        return []
 
     def process(self, p, *args):
         try:

@@ -203,9 +203,9 @@
   function getPromptTextareas() {
     const root = appRoot();
     const selectors = [
-      "#txt2img_prompt > label > textarea",
-      "#img2img_prompt > label > textarea",
-      ".prompt > label > textarea",
+      "#txt2img_prompt textarea",
+      "#img2img_prompt textarea",
+      ".prompt textarea",
     ];
     const out = new Set();
     selectors.forEach((sel) => {
@@ -249,6 +249,12 @@
     return s.length <= max ? s : s.slice(0, max - 1) + "…";
   }
 
+  function escapeMarkup(value) {
+    return String(value || "").replace(/[&<>"']/g, (char) => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+    })[char]);
+  }
+
   function renderPopup(textarea, matches) {
     const popup = ensurePopup();
     if (!matches.length) {
@@ -265,8 +271,8 @@
         const label = m.label || "";
         const preview = truncate(m.body || "", 72);
         return `<button type="button" class="character-alias-item${i === autocompleteIndex ? " selected" : ""}" data-index="${i}">
-          <span class="character-alias-name">@${alias}</span>
-          <span class="character-alias-meta">${label ? label + " · " : ""}${preview}</span>
+          <span class="character-alias-name">@${escapeMarkup(alias)}</span>
+          <span class="character-alias-meta">${label ? escapeMarkup(label) + " · " : ""}${escapeMarkup(preview)}</span>
         </button>`;
       })
       .join("");
