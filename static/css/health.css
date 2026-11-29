@@ -1,14 +1,13 @@
-:root {
-  /* Health — тёмная страница; семантика из tokens.css (P7.2) */
-  --health-theme-color: #0b1018;
-  --bg: var(--health-theme-color);
-  --surface: #141c28;
-  --surface2: #1a2433;
-  --border: #2a3a52;
-  --text: #e8eef6;
-  --muted: #8fa3be;
-  --ok: var(--color-success, #3ecf8e);
-  --warn: #f0b429;
+body.health-page {
+  /* Все поверхности наследуют активную тему страницы. */
+  --bg: var(--color-bg);
+  --surface: var(--color-surface);
+  --surface2: var(--color-surface-2);
+  --border: var(--color-border);
+  --text: var(--color-text);
+  --muted: var(--color-text-muted);
+  --ok: #187b38;
+  --warn: #946200;
   --load: var(--color-primary, #5b9fd4);
   --bad: var(--color-danger, #f07178);
   --accent: var(--color-primary, #5b9fd4);
@@ -16,6 +15,8 @@
   --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: ui-monospace, "Cascadia Code", "SF Mono", Consolas, monospace;
 }
+
+body.health-page.dark-theme { --warn: #f0b429; --ok: #57c879; }
 
 * {
   box-sizing: border-box;
@@ -25,9 +26,7 @@ body {
   margin: 0;
   min-height: 100vh;
   font-family: var(--font);
-  background: radial-gradient(1200px 600px at 10% -10%, #1a2a42 0%, transparent 55%),
-    radial-gradient(900px 500px at 100% 0%, #152238 0%, transparent 50%),
-    var(--color-bg);
+  background: var(--color-bg);
   color: var(--color-text);
 }
 
@@ -171,7 +170,7 @@ body {
   height: auto;
   display: block;
   border-radius: 8px;
-  background: #0d1219;
+  background: var(--surface2);
 }
 
 .chart-legend {
@@ -193,7 +192,7 @@ body {
   vertical-align: middle;
 }
 
-.leg-overall::before { background: #c8d4e8; }
+.leg-overall::before { background: var(--text); }
 .leg-llm::before { background: var(--load); }
 .leg-sd::before { background: var(--ok); }
 .leg-db::before { background: #a78bfa; }
@@ -304,7 +303,7 @@ body {
 
 .service-url {
   font-size: 0.75rem;
-  color: #6b849e;
+  color: var(--muted);
   font-family: var(--mono);
   word-break: break-all;
 }
@@ -343,9 +342,9 @@ body {
   font-family: var(--mono);
   font-size: 0.72rem;
   line-height: 1.45;
-  color: #b8c8dc;
-  background: #0a0e14;
-  border: 1px solid #1e2a3c;
+  color: var(--text);
+  background: var(--surface2);
+  border: 1px solid var(--border);
   border-radius: 8px;
   padding: 0.75rem;
   white-space: pre-wrap;
@@ -357,7 +356,7 @@ body {
   height: 8px;
 }
 .styled-scrollbar::-webkit-scrollbar-thumb {
-  background: #3a4f6a;
+  background: var(--muted);
   border-radius: 4px;
 }
 

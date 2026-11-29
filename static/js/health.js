@@ -62,6 +62,8 @@ function normalizeHistory(history) {
 
 function drawChart(canvas, history) {
   if (!canvas) return;
+  const palette = getComputedStyle(document.body);
+  const color = name => palette.getPropertyValue(name).trim();
   const ctx = canvas.getContext('2d');
   const dpr = window.devicePixelRatio || 1;
   const w = canvas.clientWidth;
@@ -78,13 +80,13 @@ function drawChart(canvas, history) {
   const windowStart = now - HISTORY_WINDOW_SEC;
 
   const series = [
-    { key: 'overall', color: '#c8d4e8' },
-    { key: 'llm', color: '#5b9fd4' },
-    { key: 'sd', color: '#3ecf8e' },
+    { key: 'overall', color: color('--text') },
+    { key: 'llm', color: color('--load') },
+    { key: 'sd', color: color('--ok') },
     { key: 'database', color: '#a78bfa' },
   ];
 
-  ctx.strokeStyle = '#243044';
+  ctx.strokeStyle = color('--border');
   ctx.lineWidth = 1;
   for (let i = 0; i <= 4; i++) {
     const y = pad.t + (plotH * i) / 4;
@@ -99,13 +101,14 @@ function drawChart(canvas, history) {
     ticks.push(windowStart + t);
   }
 
-  ctx.fillStyle = '#6b849e';
+  ctx.fillStyle = color('--muted');
   ctx.font = '10px system-ui, sans-serif';
   ctx.textAlign = 'center';
+  const tickStride = Math.max(1, Math.ceil((ticks.length - 1) / Math.max(1, Math.floor(plotW / 75))));
   ticks.forEach((ts, i) => {
     const x = pad.l + (plotW * (ts - windowStart)) / HISTORY_WINDOW_SEC;
-    if (i % 4 === 0) {
-      ctx.strokeStyle = '#1a2433';
+    if (i % tickStride === 0) {
+      ctx.strokeStyle = color('--border');
       ctx.beginPath();
       ctx.moveTo(x, pad.t);
       ctx.lineTo(x, pad.t + plotH);
@@ -116,7 +119,7 @@ function drawChart(canvas, history) {
 
   const points = normalizeHistory(history);
   if (!points.length) {
-    ctx.fillStyle = '#6b849e';
+    ctx.fillStyle = color('--muted');
     ctx.textAlign = 'center';
     ctx.fillText('Сбор данных… (шаг 30 с)', pad.l + plotW / 2, pad.t + plotH / 2);
     return;
@@ -213,6 +216,10 @@ class HealthDashboard {
     window.addEventListener('resize', () => {
       if (this._lastHistory) drawChart(this.$.chart, this._lastHistory);
     });
+    this._themeObserver = new MutationObserver(() => {
+      if (this._lastHistory) drawChart(this.$.chart, this._lastHistory);
+    });
+    this._themeObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] });
 
     this.refreshHealth();
     this.fetchLogs({ force: true });
