@@ -147,16 +147,11 @@
   }
 
   async function resolveSdCheckpoint(app, sdUrl) {
-    const saved = (localStorage.getItem('webchat_sd_model_checkpoint') || '').trim();
     const qs = sdUrl ? `?sd_webui_url=${encodeURIComponent(sdUrl)}` : '';
     const info = await app.api(`/api/config/sd-models${qs}`);
     const models = Array.isArray(info?.models) ? info.models : [];
-    const titles = new Set(models.map((m) => String(m?.title || '').trim()).filter(Boolean));
     const serverSelected = String(info?.selected || '').trim();
-    const candidate = saved || serverSelected;
-    if (candidate && titles.has(candidate)) return candidate;
-    if (serverSelected && titles.has(serverSelected)) return serverSelected;
-    return models[0]?.title ? String(models[0].title).trim() : '';
+    return WebChatSettings.resolveSdModelTitle(models, serverSelected);
   }
 
   function beginPreloadSession(app) {
@@ -426,6 +421,7 @@
     run,
     ensureBeforeSend,
     resolveNeeds,
+    resolveSdCheckpoint,
     conversationUsesSd,
     canSkipLlmWarmup,
     recordWarmedAt,

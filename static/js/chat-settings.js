@@ -10,6 +10,12 @@
   function setSettingsChatTitle(app, title) {
     const el = app.$.settingsChatTitle;
     const genBtn = app.$.generateConversationTitleBtn;
+    if (app.$.mobileChatTitle) {
+      app.$.mobileChatTitle.textContent = title || 'Новая беседа';
+    }
+    if (app.$.mobileConvMenu) {
+      app.$.mobileConvMenu.disabled = !app.currentConvId;
+    }
     if (!el) return;
     if (!app.currentConvId) {
       el.disabled = true;
@@ -308,6 +314,16 @@
     }
   }
 
+  function resolveSdModelTitle(models, selected) {
+    const raw = String(selected || '').trim();
+    if (!raw) return '';
+    const key = (value) => String(value || '').trim().replace(/\s+\[[a-f0-9]+\]$/i, '')
+      .split(/[\\/]/).pop().replace(/\.(safetensors|ckpt)$/i, '').toLowerCase();
+    const match = (models || []).find((model) => [model.title, model.model_name, model.filename]
+      .some((value) => value && key(value) === key(raw)));
+    return match?.title || raw;
+  }
+
   function syncSdModelSelectState(app) {
     const select = app.$.sdModelSelect;
     if (!select) return;
@@ -318,8 +334,7 @@
       return;
     }
     const serverSelected = (app._sdSelectedServer || '').trim();
-    const saved = (localStorage.getItem('webchat_sd_model_checkpoint') || '').trim();
-    const candidate = saved || serverSelected;
+    const candidate = resolveSdModelTitle(models, serverSelected);
 
     select.innerHTML = '';
     for (const item of models) {
@@ -336,13 +351,13 @@
       return;
     }
     select.disabled = false;
-    if (candidate && [...select.options].some((o) => o.value === candidate)) {
-      select.value = candidate;
-    } else if (serverSelected && [...select.options].some((o) => o.value === serverSelected)) {
-      select.value = serverSelected;
-    } else {
-      select.selectedIndex = 0;
+    if (![...select.options].some((o) => o.value === candidate)) {
+      const current = document.createElement('option');
+      current.value = candidate;
+      current.textContent = candidate || 'Выберите модель в WebUI';
+      select.prepend(current);
     }
+    select.value = candidate;
   }
 
   async function applySdModelSelection(app, { showStatus = true } = {}) {
@@ -353,7 +368,7 @@
       localStorage.removeItem('webchat_sd_model_checkpoint');
       return;
     }
-    if (title === (app._sdSelectedServer || '').trim()) {
+    if (title === resolveSdModelTitle(app._sdModels, app._sdSelectedServer)) {
       localStorage.setItem('webchat_sd_model_checkpoint', title);
       return;
     }
@@ -471,6 +486,7 @@
     syncTrustedInternalHosts,
     loadLlmModelInfo,
     loadSdModelInfo,
+    resolveSdModelTitle,
     syncSdModelSelectState,
     applySdModelSelection,
     syncModelInputState,

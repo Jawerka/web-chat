@@ -8,6 +8,8 @@
   <link rel="stylesheet" href="/static/css/chat-layout.css">
   <link rel="stylesheet" href="/static/css/shared-ui.css">
   <link rel="stylesheet" href="/static/css/gallery.css">
+  <link rel="stylesheet" href="/static/css/usability.css">
+  <script src="/static/js/gallery-filters.js" defer></script>
   <script src="/static/js/theme-boot.js" data-theme-mode="gallery"></script>
 </head>
 <body class="gallery-body styled-scrollbar">
@@ -22,17 +24,28 @@
       </div>
       <div class="gallery-header-actions">
         <span id="gallery-status" class="gallery-status" role="status" aria-live="polite"></span>
-        <button type="button" class="btn btn-secondary btn-sm" id="gallery-cleanup-orphans" title="Удалить сироты на диске и в БД (без ссылок в чате)">
-          Очистить сироты
-        </button>
-        <button type="button" class="btn btn-secondary btn-sm gallery-purge-all" id="gallery-purge-all" title="Удалить все изображения">
-          Очистить галерею
-        </button>
+        <details class="gallery-maintenance">
+          <summary class="btn btn-secondary btn-sm">Обслуживание</summary>
+          <div class="gallery-maintenance-menu" role="group" aria-label="Обслуживание галереи">
+            <button type="button" class="btn btn-secondary btn-sm" id="gallery-cleanup-orphans" title="Удалить только файлы без ссылок в чате">
+              Очистить сироты
+            </button>
+            <button type="button" class="btn btn-secondary btn-sm gallery-purge-all" id="gallery-purge-all" title="Удалить все изображения после подтверждения">
+              Очистить галерею
+            </button>
+          </div>
+        </details>
         <a href="/gallery/uploads" class="btn btn-secondary btn-sm">Галерея загрузок</a>
         <a href="/" class="btn btn-secondary btn-sm">← К чату</a>
       </div>
     </header>
 
+    <div class="gallery-filters">
+      <label class="gallery-search">Поиск по имени файла<input id="gallery-filter-search" type="search" placeholder="Имя или часть имени" autocomplete="off"></label>
+      <label class="gallery-favorites"><input id="gallery-filter-favorites" type="checkbox">Только избранное</label>
+      <span id="gallery-filter-count" class="gallery-filter-count" role="status"></span>
+    </div>
+    <p id="gallery-filter-empty" class="gallery-no-results" role="status" hidden>Ничего не найдено. Измените запрос или отключите фильтр избранного.</p>
     <div id="gallery-empty" class="gallery-empty empty-state hidden" role="status">
       <p class="empty-state-title">Галерея пуста</p>
       <p class="empty-state-text type-hint">Сгенерируйте изображение в чате — оно появится здесь автоматически</p>
@@ -109,6 +122,7 @@
 
   <script src="/static/js/storage-migrate.js"></script>
   <script src="/static/js/app-toast.js"></script>
+  <script src="/static/js/app-confirm.js"></script>
   <script src="/static/js/dom-utils.js"></script>
   <script src="/static/js/media-urls.js"></script>
   <script src="/static/js/lightbox-image.js"></script>

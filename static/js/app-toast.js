@@ -21,14 +21,30 @@
     return stackEl;
   }
 
-  function show(message, kind = 'info', autoHideMs = 2800) {
+  function show(message, kind = 'info', autoHideMs = 2800, action = null) {
     const text = String(message || '').trim();
     if (!text) return;
     const stack = ensureStack();
     const el = document.createElement('div');
     el.className = `toast toast--${kind}`;
-    el.setAttribute('role', 'status');
-    el.textContent = text;
+    el.setAttribute('role', kind === 'error' ? 'alert' : 'status');
+    const messageEl = document.createElement('span');
+    messageEl.className = 'toast-message';
+    messageEl.textContent = text;
+    el.appendChild(messageEl);
+    if (action?.label && typeof action.onClick === 'function') {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'toast-action';
+      button.textContent = String(action.label);
+      button.addEventListener('click', () => {
+        clearTimeout(timers.get(el));
+        action.onClick();
+        el.classList.remove('is-visible');
+        setTimeout(() => el.remove(), 220);
+      });
+      el.appendChild(button);
+    }
     stack.appendChild(el);
     requestAnimationFrame(() => el.classList.add('is-visible'));
     const timer = setTimeout(() => {

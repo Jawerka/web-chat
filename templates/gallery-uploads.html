@@ -10,6 +10,8 @@
   <link rel="stylesheet" href="/static/css/gallery.css">
   <link rel="stylesheet" href="/static/css/gallery-uploads.css">
   <link rel="stylesheet" href="/static/css/uploads-ref-lightbox.css">
+  <link rel="stylesheet" href="/static/css/usability.css">
+  <script src="/static/js/gallery-filters.js" defer></script>
   <script src="/static/js/theme-boot.js" data-theme-mode="gallery"></script>
 </head>
 <body class="gallery-body styled-scrollbar">
@@ -31,6 +33,12 @@
       </div>
     </header>
 
+    <div class="gallery-filters">
+      <label class="gallery-search">Поиск по имени файла<input id="gallery-filter-search" type="search" placeholder="Имя или часть имени" autocomplete="off"></label>
+      <label class="gallery-favorites"><input id="gallery-filter-favorites" type="checkbox">Только избранное</label>
+      <span id="gallery-filter-count" class="gallery-filter-count" role="status"></span>
+    </div>
+    <p id="gallery-filter-empty" class="gallery-no-results" role="status" hidden>Ничего не найдено. Измените запрос или отключите фильтр избранного.</p>
     <div id="uploads-empty" class="gallery-empty empty-state hidden" role="status">
       <p class="empty-state-title">Галерея загрузок пуста</p>
       <p class="empty-state-text type-hint">Загрузите изображения — они сохранятся без ограничения по времени</p>

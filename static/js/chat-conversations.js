@@ -191,6 +191,7 @@
     }
     try {
       await app.api(`/api/conversations/${id}/permanent`, { method: 'DELETE' });
+      WebChatComposer.clearDraft(app, id);
       app.log?.info('trash', `Беседа ${id} удалена навсегда`);
     } catch (err) {
       if (removed) {
@@ -201,14 +202,14 @@
     }
   }
 
-  async function restoreTrashConversation(app, id) {
+  async function restoreTrashConversation(app, id, { select = true } = {}) {
     try {
       const conv = await app.api(`/api/conversations/${id}/restore`, { method: 'POST' });
       app.trashConversations = app.trashConversations.filter((c) => c.id !== id);
       upsertInList(app, conv);
       renderList(app);
       renderTrashList(app);
-      await app.selectConversation(conv.id, { prefetchedConversation: conv });
+      if (select) await app.selectConversation(conv.id, { prefetchedConversation: conv });
       app.log?.info('trash', `Беседа ${id} восстановлена`);
     } catch (err) {
       app.showError(err.message || 'Не удалось восстановить');
@@ -266,19 +267,21 @@
   }
 
   function renderConvItem(c, app) {
-    const active = c.id === app.currentConvId ? ' active' : '';
+    const isActive = c.id === app.currentConvId;
+    const active = isActive ? ' active' : '';
+    const ariaCurrent = isActive ? ' aria-current="page"' : '';
     const generating = c.in_progress ? ' is-generating' : '';
     const date = WebChatDateTime.formatDateTime(c.updated_at);
     return `<li class="conv-item${active}${generating}" data-id="${c.id}" role="listitem">
       <div class="conv-item-row">
         <div class="conv-item-main">
-          <div class="conv-item-title" data-id="${c.id}" aria-label="${escapeAttr(c.title)}">
+          <button type="button" class="conv-item-title" data-id="${c.id}" aria-label="${escapeAttr(c.title)}"${ariaCurrent}>
             <span class="conv-item-title-text">${escapeHtml(listTitle(c.title))}</span>
             <span class="conv-item-title-tooltip" role="tooltip" aria-hidden="true">
               <span class="conv-item-title-tooltip-body">${escapeHtml(c.title)}</span>
-              <span class="conv-item-title-tooltip-hint">Двойной клик — переименовать</span>
+              <span class="conv-item-title-tooltip-hint">Меню ⋯ — переименовать</span>
             </span>
-          </div>
+          </button>
           <div class="conv-item-meta">${date}</div>
         </div>
         <button type="button" class="conv-item-menu" data-id="${c.id}" title="Действия" aria-label="Действия с беседой" aria-haspopup="menu" aria-expanded="false">
@@ -292,6 +295,7 @@
   }
 
   function closeConvItemMenu(app) {
+    app._convMenuAnchor?.setAttribute('aria-expanded', 'false');
     app._convMenuTargetId = null;
     app._convMenuAnchor = null;
     app.$.convItemMenuPopover?.classList.add('hidden');
@@ -716,7 +720,6 @@
 
     app.conversations = remaining;
     app._conversationsFingerprint = fingerprintFrom(app.conversations);
-    WebChatComposer.clearDraft(app, id);
     app._clearScrollPosition(id);
 
     if (wasCurrent) {
@@ -742,8 +745,14 @@
 
     try {
       await app.api(`/api/conversations/${id}`, { method: 'DELETE' });
-      void loadTrash(app);
-      void syncFromServer(app);
+      await Promise.all([loadTrash(app), syncFromServer(app)]);
+      window.WebChatToast?.show('Беседа перемещена в корзину', 'info', 8000, {
+        label: 'Отменить',
+        onClick: async () => {
+          await restoreTrashConversation(app, id, { select: wasCurrent });
+          await Promise.all([loadTrash(app), syncFromServer(app)]);
+        },
+      });
     } catch (err) {
       restoreConversationListState(app, snapshot);
       if (wasCurrent && snapshot.currentConvId === id && snapshot.currentConv) {
@@ -769,6 +778,14 @@
   }
 
   async function create(app) {
+    const reusable = app.conversations.find(
+      (conv) => Number(conv.message_count || 0) === 0 && !conv.in_progress,
+    );
+    if (reusable) {
+      await app.selectConversation(reusable.id);
+      return reusable;
+    }
+
     const title = 'Новая беседа';
     const presetId = WebChatPresets.getLastUsedPresetId(app);
     const body = { title };
@@ -818,10 +835,16 @@
         onConvMenuAction(app, btn.dataset.action);
       });
     });
+    app.$.mobileConvMenu?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (!app.currentConvId) return;
+      openConvItemMenu(app, app.currentConvId, app.$.mobileConvMenu);
+    });
     app._convMenuOutsideClick = (e) => {
       const t = e.target;
       if (app.$.convItemMenuPopover?.contains(t)) return;
       if (t.closest?.('.conv-item-menu')) return;
+      if (t.closest?.('#mobile-conv-menu')) return;
       closeConvItemMenu(app);
     };
     document.addEventListener('mousedown', app._convMenuOutsideClick);
@@ -840,8 +863,10 @@
     cancelPendingDelete,
     upsertInList,
     create,
+    executeDeleteConversation,
     updateTitleTooltips,
     bindSidebarEvents,
     patchConversationTitle,
+    renderConvItem,
   };
 })();

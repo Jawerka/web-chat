@@ -274,7 +274,10 @@ class MacrosPageApp {
       this.renderTable();
       return;
     }
-    if (!window.confirm('Удалить эту запись?')) return;
+    if (!await window.WebChatConfirm.ask('Удалить эту запись?', {
+      title: 'Удалить промпт',
+      confirmText: 'Удалить',
+    })) return;
     try {
       await this.api(`/api/prompt-macros/${id}`, { method: 'DELETE' });
       this.macros = this.macros.filter((m) => m.id !== id);
