@@ -87,7 +87,8 @@ test('chat styles use semantic tokens and keep sidebar actions touch-sized', () 
   assert.doesNotMatch(chatSidebar, /\.floating-settings:hover,[\s\S]*?scale\(1\.02\)/);
   assert.doesNotMatch(chatComposer, /\.btn-send:hover:not\(:disabled\)\s*\{[^}]*scale\(/s);
   assert.match(chatTemplate, /id="sidebar-more-btn"[\s\S]*?id="sidebar-more-menu"/);
-  assert.match(chatTemplate, /href="\/gallery\/uploads" role="menuitem"/);
+  assert.match(chatTemplate, /href="\/gallery\/uploads" class="icon-btn small floating"[^>]*aria-label="Галерея загрузок"/);
+  assert.doesNotMatch(chatTemplate, /href="\/gallery\/uploads" role="menuitem"/);
   assert.match(tokens, /--type-body-size:\s*1rem/);
   assert.match(chatLayout, /html\s*\{[^}]*font-size:\s*var\(--font-size,\s*14px\)/s);
   assert.doesNotMatch(chatComposer, /\.modal(?:[-.:\s{])/);
